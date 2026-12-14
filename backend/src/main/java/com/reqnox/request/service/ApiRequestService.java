@@ -1,0 +1,272 @@
+package com.reqnox.request.service;
+
+import com.reqnox.collection.entity.ApiCollection;
+import com.reqnox.collection.entity.CollectionFolder;
+import com.reqnox.collection.repository.ApiCollectionRepository;
+import com.reqnox.collection.repository.CollectionFolderRepository;
+import com.reqnox.common.dto.PagedResponse;
+import com.reqnox.exception.BadRequestException;
+import com.reqnox.exception.ResourceNotFoundException;
+import com.reqnox.request.dto.ApiRequestResponse;
+import com.reqnox.request.dto.AssertionDto;
+import com.reqnox.request.dto.KeyValueDto;
+import com.reqnox.request.dto.RequestAuthConfigDto;
+import com.reqnox.request.dto.SaveApiRequestDto;
+import com.reqnox.request.dto.UpdateApiRequestDto;
+import com.reqnox.request.entity.ApiRequest;
+import com.reqnox.request.entity.AuthType;
+import com.reqnox.request.entity.BodyType;
+import com.reqnox.request.entity.RequestAssertion;
+import com.reqnox.request.entity.RequestHeader;
+import com.reqnox.request.entity.RequestParameter;
+import com.reqnox.request.repository.ApiRequestRepository;
+import com.reqnox.user.entity.User;
+import com.reqnox.user.service.UserService;
+import com.reqnox.util.CryptoService;
+import com.reqnox.workspace.entity.Workspace;
+import com.reqnox.workspace.service.WorkspaceService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * Manages saved API requests, headers, query parameters, assertions, and collection/folder placement.
+ */
+@Service
+@RequiredArgsConstructor
+public class ApiRequestService {
+
+    private final ApiRequestRepository apiRequestRepository;
+    private final ApiCollectionRepository collectionRepository;
+    private final CollectionFolderRepository folderRepository;
+    private final WorkspaceService workspaceService;
+    private final UserService userService;
+    private final CryptoService cryptoService;
+    private final JsonMapper jsonMapper;
+
+    @Transactional
+    public ApiRequestResponse createRequest(UUID userId, SaveApiRequestDto dto) {
+        User owner = userService.findEntityById(userId);
+        Workspace workspace = workspaceService.resolveWorkspaceOrPersonal(dto.workspaceId(), userId);
+
+        ApiCollection collection = null;
+        if (dto.collectionId() != null) {
+            collection = collectionRepository.findByIdAndOwnerId(dto.collectionId(), userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Collection not found"));
+            workspace = collection.getWorkspace();
+        }
+
+        CollectionFolder folder = resolveFolder(dto.folderId(), collection);
+
+        ApiRequest entity = ApiRequest.builder()
+            .workspace(workspace)
+            .collection(collection)
+            .folder(folder)
+            .owner(owner)
+            .name(dto.name().trim())
+            .description(dto.description() != null ? dto.description().trim() : null)
+            .method(dto.method())
+            .url(dto.url().trim())
+            .bodyType(dto.bodyType() != null ? dto.bodyType() : BodyType.NONE)
+            .rawBody(dto.rawBody())
+            .authType(dto.authType() != null ? dto.authType() : AuthType.NONE)
+            .authConfigEncrypted(encryptAuthConfig(dto.authType(), dto.authConfig()))
+            .timeoutMs(dto.timeoutMs() != null ? dto.timeoutMs() : 10000)
+            .followRedirects(dto.followRedirects() == null || dto.followRedirects())
+            .build();
+
+        applyHeaders(entity, dto.headers());
+        applyParameters(entity, dto.parameters());
+        applyAssertions(entity, dto.assertions());
+
+        ApiRequest saved = apiRequestRepository.save(entity);
+        return toResponse(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public PagedResponse<ApiRequestResponse> listRequests(
+        UUID userId,
+        UUID workspaceId,
+        UUID collectionId,
+        UUID folderId,
+        String search,
+        Pageable pageable
+    ) {
+        if (workspaceId != null) {
+            workspaceService.requireOwnedWorkspace(workspaceId, userId);
+        }
+        String normalizedSearch = (search == null || search.isBlank()) ? null : search.trim();
+        Page<ApiRequestResponse> page = apiRequestRepository
+            .searchRequests(userId, workspaceId, collectionId, folderId, normalizedSearch, pageable)
+            .map(this::toResponse);
+        return PagedResponse.from(page);
+    }
+
+    @Transactional(readOnly = true)
+    public ApiRequestResponse getRequest(UUID requestId, UUID userId) {
+        return toResponse(requireOwnedRequest(requestId, userId));
+    }
+
+    @Transactional
+    public ApiRequestResponse updateRequest(UUID requestId, UUID userId, UpdateApiRequestDto dto) {
+        ApiRequest entity = requireOwnedRequest(requestId, userId);
+
+        if (Boolean.TRUE.equals(dto.detachFromCollection())) {
+            entity.setCollection(null);
+            entity.setFolder(null);
+        } else if (dto.collectionId() != null) {
+            ApiCollection targetCollection = collectionRepository.findByIdAndOwnerId(dto.collectionId(), userId)
+                .orElseThrow(() -> new ResourceNotFoundException("Target collection not found"));
+            entity.setCollection(targetCollection);
+            entity.setWorkspace(targetCollection.getWorkspace());
+            entity.setFolder(resolveFolder(dto.folderId(), targetCollection));
+        } else if (dto.folderId() != null) {
+            entity.setFolder(resolveFolder(dto.folderId(), entity.getCollection()));
+        }
+
+        if (dto.name() != null && !dto.name().isBlank()) {
+            entity.setName(dto.name().trim());
+        }
+        if (dto.description() != null) {
+            entity.setDescription(dto.description().trim());
+        }
+        if (dto.method() != null) {
+            entity.setMethod(dto.method());
+        }
+        if (dto.url() != null && !dto.url().isBlank()) {
+            entity.setUrl(dto.url().trim());
+        }
+        if (dto.bodyType() != null) {
+            entity.setBodyType(dto.bodyType());
+        }
+        if (dto.rawBody() != null) {
+            entity.setRawBody(dto.rawBody());
+        }
+        if (dto.authType() != null) {
+            entity.setAuthType(dto.authType());
+            if (dto.authType() == AuthType.NONE) {
+                entity.setAuthConfigEncrypted(null);
+            }
+        }
+        if (dto.authConfig() != null) {
+            entity.setAuthConfigEncrypted(encryptAuthConfig(entity.getAuthType(), dto.authConfig()));
+        }
+        if (dto.timeoutMs() != null) {
+            entity.setTimeoutMs(dto.timeoutMs());
+        }
+        if (dto.followRedirects() != null) {
+            entity.setFollowRedirects(dto.followRedirects());
+        }
+        if (dto.headers() != null) {
+            entity.getHeaders().clear();
+            applyHeaders(entity, dto.headers());
+        }
+        if (dto.parameters() != null) {
+            entity.getParameters().clear();
+            applyParameters(entity, dto.parameters());
+        }
+        if (dto.assertions() != null) {
+            entity.getAssertions().clear();
+            applyAssertions(entity, dto.assertions());
+        }
+
+        return toResponse(apiRequestRepository.save(entity));
+    }
+
+    @Transactional
+    public void deleteRequest(UUID requestId, UUID userId) {
+        ApiRequest entity = requireOwnedRequest(requestId, userId);
+        apiRequestRepository.delete(entity);
+    }
+
+    @Transactional(readOnly = true)
+    public ApiRequest requireOwnedRequest(UUID requestId, UUID userId) {
+        return apiRequestRepository.findByIdAndOwnerId(requestId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("API request not found"));
+    }
+
+    public ApiRequestResponse toResponse(ApiRequest entity) {
+        RequestAuthConfigDto decrypted = decryptAuthConfig(entity);
+        return ApiRequestResponse.from(entity, decrypted != null ? decrypted.masked() : null);
+    }
+
+    public RequestAuthConfigDto decryptAuthConfig(ApiRequest entity) {
+        if (entity.getAuthConfigEncrypted() == null || entity.getAuthConfigEncrypted().isBlank()) {
+            return null;
+        }
+        String json = cryptoService.decrypt(entity.getAuthConfigEncrypted());
+        return jsonMapper.readValue(json, RequestAuthConfigDto.class);
+    }
+
+    public String encryptAuthConfig(AuthType authType, RequestAuthConfigDto config) {
+        if (config == null || authType == null || authType == AuthType.NONE) {
+            return null;
+        }
+        String json = jsonMapper.writeValueAsString(config);
+        return cryptoService.encrypt(json);
+    }
+
+    private CollectionFolder resolveFolder(UUID folderId, ApiCollection collection) {
+        if (folderId == null) {
+            return null;
+        }
+        if (collection == null) {
+            throw new BadRequestException("COLLECTION_REQUIRED", "collectionId is required when assigning a folderId");
+        }
+        return folderRepository.findByIdAndCollectionId(folderId, collection.getId())
+            .orElseThrow(() -> new ResourceNotFoundException("Collection folder not found in specified collection"));
+    }
+
+    private void applyHeaders(ApiRequest entity, List<KeyValueDto> headers) {
+        if (headers == null) {
+            return;
+        }
+        for (int i = 0; i < headers.size(); i++) {
+            KeyValueDto dto = headers.get(i);
+            entity.getHeaders().add(RequestHeader.builder()
+                .request(entity)
+                .headerKey(dto.key().trim())
+                .headerValue(dto.value() != null ? dto.value() : "")
+                .enabled(dto.enabled() == null || dto.enabled())
+                .sortOrder(i)
+                .build());
+        }
+    }
+
+    private void applyParameters(ApiRequest entity, List<KeyValueDto> params) {
+        if (params == null) {
+            return;
+        }
+        for (int i = 0; i < params.size(); i++) {
+            KeyValueDto dto = params.get(i);
+            entity.getParameters().add(RequestParameter.builder()
+                .request(entity)
+                .paramKey(dto.key().trim())
+                .paramValue(dto.value() != null ? dto.value() : "")
+                .enabled(dto.enabled() == null || dto.enabled())
+                .sortOrder(i)
+                .build());
+        }
+    }
+
+    private void applyAssertions(ApiRequest entity, List<AssertionDto> assertions) {
+        if (assertions == null) {
+            return;
+        }
+        for (AssertionDto dto : assertions) {
+            entity.getAssertions().add(RequestAssertion.builder()
+                .request(entity)
+                .assertionType(dto.assertionType())
+                .target(dto.target())
+                .expectedValue(dto.expectedValue())
+                .enabled(dto.enabled() == null || dto.enabled())
+                .build());
+        }
+    }
+}

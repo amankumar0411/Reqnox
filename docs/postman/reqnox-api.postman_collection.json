@@ -1,0 +1,271 @@
+{
+  "info": {
+    "_postman_id": "reqnox-api-v1-collection",
+    "name": "Reqnox Backend API v1",
+    "description": "Complete Postman v2.1 collection for testing the Reqnox API testing and monitoring backend.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "accessToken", "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "workspaceId", "value": "" },
+    { "key": "collectionId", "value": "" },
+    { "key": "requestId", "value": "" },
+    { "key": "environmentId", "value": "" },
+    { "key": "monitorId", "value": "" },
+    { "key": "incidentId", "value": "" },
+    { "key": "alertId", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{accessToken}}", "type": "string" }
+    ]
+  },
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/auth/register",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"fullName\": \"Aman Sharma\",\n  \"email\": \"aman@reqnox.io\",\n  \"password\": \"StrongPass!2026\",\n  \"clientType\": \"EXTENSION\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Login",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"aman@reqnox.io\",\n  \"password\": \"StrongPass!2026\",\n  \"clientType\": \"EXTENSION\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Refresh Token",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/auth/refresh",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/auth/logout",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Logout All Devices",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/auth/logout-all"
+          }
+        },
+        {
+          "name": "Forgot Password",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/auth/forgot-password",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"aman@reqnox.io\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Reset Password",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/auth/reset-password",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"<reset-token>\",\n  \"newPassword\": \"NewStrongPass!2026\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Users & Settings",
+      "item": [
+        { "name": "Get Me", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/users/me" } },
+        {
+          "name": "Update Profile",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/users/me",
+            "body": { "mode": "raw", "raw": "{\n  \"fullName\": \"Aman S.\"\n}" }
+          }
+        },
+        {
+          "name": "Change Password",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/users/me/password",
+            "body": { "mode": "raw", "raw": "{\n  \"currentPassword\": \"StrongPass!2026\",\n  \"newPassword\": \"NewStrongPass!2026\"\n}" }
+          }
+        },
+        { "name": "Get Settings", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/settings" } },
+        {
+          "name": "Update Settings",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/settings",
+            "body": { "mode": "raw", "raw": "{\n  \"defaultTimeoutMs\": 12000,\n  \"saveResponseBody\": true,\n  \"timezone\": \"UTC\"\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Workspaces",
+      "item": [
+        { "name": "List Workspaces", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/workspaces" } },
+        {
+          "name": "Create Workspace",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/workspaces",
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Production APIs\",\n  \"description\": \"Core backend services\"\n}" }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Collections & Environments",
+      "item": [
+        { "name": "List Collections", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/collections" } },
+        {
+          "name": "Create Collection",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/collections",
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Users API\",\n  \"description\": \"Authentication and profile endpoints\"\n}" }
+          }
+        },
+        { "name": "Export Collection", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/collections/{{collectionId}}/export" } },
+        { "name": "List Environments", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/environments" } },
+        {
+          "name": "Create Environment",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/environments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Production\",\n  \"envType\": \"PROD\",\n  \"variables\": [\n    { \"key\": \"base_url\", \"value\": \"https://api.example.com\", \"secret\": false },\n    { \"key\": \"api_key\", \"value\": \"super-secret-value\", \"secret\": true }\n  ]\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Requests & Executions",
+      "item": [
+        {
+          "name": "Execute Ad-hoc Request",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/requests/execute",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"method\": \"GET\",\n  \"url\": \"https://httpbin.org/get\",\n  \"assertions\": [\n    { \"assertionType\": \"STATUS_CODE\", \"expectedValue\": \"200\" }\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "Import cURL",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/requests/import-curl",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"curlCommand\": \"curl -X POST https://api.example.com/v1/items -H 'Content-Type: application/json' -d '{\\\"name\\\":\\\"demo\\\"}'\",\n  \"save\": true\n}"
+            }
+          }
+        },
+        { "name": "List Execution History", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/executions" } },
+        { "name": "Export Executions CSV", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/executions/export" } }
+      ]
+    },
+    {
+      "name": "Monitors, Incidents & Analytics",
+      "item": [
+        { "name": "List Monitors", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/monitors" } },
+        {
+          "name": "Create Monitor",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/monitors",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Public Health Check\",\n  \"method\": \"GET\",\n  \"url\": \"https://api.example.com/health\",\n  \"interval\": \"5m\",\n  \"expectedStatusCode\": 200,\n  \"maxResponseTimeMs\": 1500,\n  \"failureThreshold\": 2,\n  \"recoveryThreshold\": 2\n}"
+            }
+          }
+        },
+        { "name": "Run Monitor Now", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/monitors/{{monitorId}}/run" } },
+        { "name": "Get Monitor Stats", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/monitors/{{monitorId}}/stats" } },
+        { "name": "Dashboard Overview", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/dashboard/overview?range=24h" } },
+        { "name": "Analytics Uptime", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/analytics/uptime?range=7d" } },
+        { "name": "List Incidents", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/incidents" } }
+      ]
+    },
+    {
+      "name": "Alerts & Notifications",
+      "item": [
+        { "name": "List Alerts", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/alerts" } },
+        {
+          "name": "Create Discord Alert",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{baseUrl}}/api/v1/alerts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Discord Ops\",\n  \"channelType\": \"DISCORD\",\n  \"target\": \"https://discord.com/api/webhooks/123456/abcdef\",\n  \"cooldownSeconds\": 300\n}"
+            }
+          }
+        },
+        { "name": "List Notifications", "request": { "method": "GET", "url": "{{baseUrl}}/api/v1/notifications" } },
+        { "name": "Mark All Notifications Read", "request": { "method": "POST", "url": "{{baseUrl}}/api/v1/notifications/read-all" } },
+        { "name": "Actuator Health", "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/actuator/health" } }
+      ]
+    }
+  ]
+}
