@@ -22,7 +22,7 @@ Production-oriented backend for **Reqnox** — an API testing, debugging, perfor
 - **OAuth2 Resource Server JWT** (`HS256` via `NimbusJwtEncoder`/`NimbusJwtDecoder`)
 - **Spring Mail**, **Spring Task Scheduling**, **Spring Boot Actuator**
 - **Springdoc OpenAPI / Swagger UI** (`3.0.2`), **Jayway JsonPath**, **Lombok**
-- **Docker**, **Docker Compose**, **GitHub Actions CI**
+- **Docker**, **Docker Compose**
 
 ---
 
@@ -38,7 +38,6 @@ reqnox/
 ├── frontend/
 │   └── extension/            # Chrome Extension (Manifest V3 — React, Vite, TypeScript, Tailwind)
 ├── docs/                     # Architecture, ER diagram, API contracts, security, Postman collection
-├── .github/workflows/ci.yml  # CI pipelines for backend and Chrome extension
 ├── docker-compose.yml        # Local MySQL 8.4 + reqnox-api stack
 └── .env.example              # Environment variable template
 ```
