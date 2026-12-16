@@ -190,45 +190,28 @@ public class AuthController {
         if (result.clientType() != ClientType.WEB) {
             return;
         }
-        ResponseCookie refreshCookie = ResponseCookie.from(REFRESH_COOKIE_NAME, result.rawRefreshToken())
-            .httpOnly(true)
-            .secure(cookieSecure)
-            .sameSite(cookieSameSite)
-            .path("/api/v1/auth")
-            .maxAge(jwtService.getRefreshTokenExpirationSeconds())
-            .build();
-
-        ResponseCookie xsrfCookie = ResponseCookie.from(XSRF_COOKIE_NAME, HashUtils.generateOpaqueToken(16))
-            .httpOnly(false)
-            .secure(cookieSecure)
-            .sameSite(cookieSameSite)
-            .path("/")
-            .maxAge(jwtService.getRefreshTokenExpirationSeconds())
-            .build();
-
-        response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie.toString());
-        response.addHeader(HttpHeaders.SET_COOKIE, xsrfCookie.toString());
+        long maxAge = jwtService.getRefreshTokenExpirationSeconds();
+        writeWebCookies(response, result.rawRefreshToken(), HashUtils.generateOpaqueToken(16), maxAge);
     }
 
     private void clearWebCookies(HttpServletResponse response) {
-        ResponseCookie refreshCookie = ResponseCookie.from(REFRESH_COOKIE_NAME, "")
-            .httpOnly(true)
+        writeWebCookies(response, "", "", 0);
+    }
+
+    private void writeWebCookies(HttpServletResponse response, String refreshValue, String xsrfValue, long maxAge) {
+        response.addHeader(HttpHeaders.SET_COOKIE, buildCookie(REFRESH_COOKIE_NAME, refreshValue, true, "/api/v1/auth", maxAge));
+        response.addHeader(HttpHeaders.SET_COOKIE, buildCookie(XSRF_COOKIE_NAME, xsrfValue, false, "/", maxAge));
+    }
+
+    private String buildCookie(String name, String value, boolean httpOnly, String path, long maxAge) {
+        return ResponseCookie.from(name, value)
+            .httpOnly(httpOnly)
             .secure(cookieSecure)
             .sameSite(cookieSameSite)
-            .path("/api/v1/auth")
-            .maxAge(0)
-            .build();
-
-        ResponseCookie xsrfCookie = ResponseCookie.from(XSRF_COOKIE_NAME, "")
-            .httpOnly(false)
-            .secure(cookieSecure)
-            .sameSite(cookieSameSite)
-            .path("/")
-            .maxAge(0)
-            .build();
-
-        response.addHeader(HttpHeaders.SET_COOKIE, refreshCookie.toString());
-        response.addHeader(HttpHeaders.SET_COOKIE, xsrfCookie.toString());
+            .path(path)
+            .maxAge(maxAge)
+            .build()
+            .toString();
     }
 
     private String readCookie(HttpServletRequest request, String name) {

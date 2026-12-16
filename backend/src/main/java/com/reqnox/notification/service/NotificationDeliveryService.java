@@ -15,6 +15,7 @@ import com.reqnox.request.entity.HttpMethodType;
 import com.reqnox.settings.entity.UserSettings;
 import com.reqnox.settings.service.UserSettingsService;
 import com.reqnox.user.entity.User;
+import com.reqnox.util.AppUtils;
 import com.reqnox.util.CryptoService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -92,7 +93,7 @@ public class NotificationDeliveryService {
             recordLog(owner, outboxId, channel, eventType, DeliveryStatus.SENT, attemptNumber, responseCode, null);
             return new DeliveryOutcome(true, responseCode, null);
         } catch (Exception ex) {
-            String errorMsg = truncate(ex.getMessage(), 1000);
+            String errorMsg = AppUtils.truncate(ex.getMessage(), 1000);
             recordLog(owner, outboxId, channel, eventType, DeliveryStatus.FAILED, attemptNumber, responseCode, errorMsg);
             return new DeliveryOutcome(false, responseCode, errorMsg);
         }
@@ -178,8 +179,8 @@ public class NotificationDeliveryService {
             .monitorId(monitorId)
             .incidentId(incidentId)
             .eventType(eventType)
-            .title(truncate(subject, 255))
-            .message(truncate(extractSummary(payloadJson), 1000))
+            .title(AppUtils.truncate(subject, 255))
+            .message(AppUtils.truncate(extractSummary(payloadJson), 1000))
             .read(false)
             .build());
     }
@@ -216,11 +217,6 @@ public class NotificationDeliveryService {
         } catch (Exception ex) {
             return payloadJson;
         }
-    }
-
-    private String truncate(String s, int max) {
-        if (s == null || s.length() <= max) return s;
-        return s.substring(0, max);
     }
 
     public record DeliveryOutcome(boolean success, Integer responseCode, String errorMessage) {

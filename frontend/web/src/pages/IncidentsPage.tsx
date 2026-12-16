@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { PageHeader } from '../components/PageHeader';
+import { PillSelector } from '../components/PillSelector';
 import { ToastBanner, type FeedbackState } from '../components/ToastBanner';
 import { incidentApi, monitorApi } from '../shared/api/api';
-import { ApiClientError } from '../shared/api/httpClient';
 import { useAuth } from '../shared/context/AuthContext';
 import type { Incident, IncidentStatus, Monitor } from '../shared/types/api';
+import { getErrorMessage, runWithFeedback } from '../shared/utils/feedback';
 import {
   formatDurationSeconds,
   formatUtcTime,
@@ -46,10 +48,7 @@ export function IncidentsPage() {
         return incPage.items[0]?.id ?? null;
       });
     } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Unable to load incidents',
-      });
+      setFeedback({ tone: 'error', message: getErrorMessage(err, 'Unable to load incidents') });
     } finally {
       setLoading(false);
     }
@@ -72,75 +71,43 @@ export function IncidentsPage() {
 
   const selectedIncident = incidents.find((i) => i.id === selectedId) || null;
 
-  const handleAction = async (id: string, action: 'acknowledge' | 'resolve') => {
-    try {
+  const handleAction = (id: string, action: 'acknowledge' | 'resolve') =>
+    runWithFeedback(setFeedback, `Failed to ${action} incident`, async () => {
       const updated = action === 'acknowledge' ? await incidentApi.acknowledge(id) : await incidentApi.resolve(id);
       setIncidents((prev) => prev.map((i) => (i.id === id ? updated : i)));
-      setFeedback({ tone: 'success', message: `Incident ${action}d.` });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : `Failed to ${action} incident`,
-      });
-    }
-  };
+      return { tone: 'success', message: `Incident ${action}d.` };
+    });
 
   return (
     <div className="flex flex-col gap-gutter-lg max-w-[1440px] mx-auto">
-      <section className="flex flex-wrap items-end justify-between gap-gutter-md border-b border-outline pb-gutter-lg">
-        <div>
-          <span className="font-mono text-mono-sm text-crimson-scarlet uppercase">06 / INCIDENT COMMAND</span>
-          <h1 className="font-display text-display-lg-mobile lg:text-display-lg text-on-surface">
-            Incident Triage &amp; Response Dossier
-          </h1>
-          <p className="font-body text-body-md text-muted-taupe">
-            Automatically opened when failure thresholds breach and auto-resolved upon verified recovery.
-          </p>
-        </div>
-      </section>
+      <PageHeader
+        eyebrow="06 / INCIDENT COMMAND"
+        title="Incident Triage & Response Dossier"
+        subtitle="Automatically opened when failure thresholds breach and auto-resolved upon verified recovery."
+      />
 
       {feedback && <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />}
 
       {/* 4 Crisis Metric Pills */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-gutter-md">
-        <article className="conduit-top-trace rounded-md bg-surface-container-lowest border border-outline p-gutter-md">
-          <span className="font-label text-label-sm uppercase text-muted-taupe">Open Incidents</span>
-          <p className="mt-1 font-headline text-headline-lg text-crimson-scarlet tabular-nums">{metrics.open}</p>
-        </article>
-        <article className="conduit-top-trace rounded-md bg-surface-container-lowest border border-outline p-gutter-md">
-          <span className="font-label text-label-sm uppercase text-muted-taupe">Acknowledged</span>
-          <p className="mt-1 font-headline text-headline-lg text-status-degraded tabular-nums">{metrics.ack}</p>
-        </article>
-        <article className="conduit-top-trace rounded-md bg-surface-container-lowest border border-outline p-gutter-md">
-          <span className="font-label text-label-sm uppercase text-muted-taupe">Resolved</span>
-          <p className="mt-1 font-headline text-headline-lg text-status-up tabular-nums">{metrics.resolved}</p>
-        </article>
-        <article className="conduit-top-trace rounded-md bg-surface-container-lowest border border-outline p-gutter-md">
-          <span className="font-label text-label-sm uppercase text-muted-taupe">Avg Downtime</span>
-          <p className="mt-1 font-headline text-headline-lg text-on-surface tabular-nums">
-            {formatDurationSeconds(metrics.avgDowntime)}
-          </p>
-        </article>
+        {(
+          [
+            { label: 'Open Incidents', val: metrics.open, cls: 'text-crimson-scarlet' },
+            { label: 'Acknowledged', val: metrics.ack, cls: 'text-status-degraded' },
+            { label: 'Resolved', val: metrics.resolved, cls: 'text-status-up' },
+            { label: 'Avg Downtime', val: formatDurationSeconds(metrics.avgDowntime), cls: 'text-on-surface' },
+          ] as const
+        ).map((card) => (
+          <article key={card.label} className="conduit-top-trace rounded-md bg-surface-container-lowest border border-outline p-gutter-md">
+            <span className="font-label text-label-sm uppercase text-muted-taupe">{card.label}</span>
+            <p className={`mt-1 font-headline text-headline-lg ${card.cls} tabular-nums`}>{card.val}</p>
+          </article>
+        ))}
       </section>
 
       {/* Filter Row */}
       <div className="flex flex-wrap items-center justify-between gap-gutter-md">
-        <div className="flex flex-wrap gap-gutter-xs">
-          {STATUS_OPTIONS.map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setStatusFilter(st)}
-              className={`rounded-full border px-gutter-md py-gutter-xs font-label text-label-sm ${
-                statusFilter === st
-                  ? 'bg-primary text-on-primary border-primary'
-                  : 'bg-surface-container-lowest border-outline-pill text-muted-taupe hover:text-on-surface'
-              }`}
-            >
-              {st}
-            </button>
-          ))}
-        </div>
+        <PillSelector options={STATUS_OPTIONS} value={statusFilter} onChange={setStatusFilter} />
 
         <select
           aria-label="Filter by monitor"
@@ -241,22 +208,16 @@ export function IncidentsPage() {
 
               {/* Timeline */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
-                <div className="rounded-sm bg-surface-container-low p-gutter-sm">
-                  <span className="font-label text-label-sm uppercase text-muted-taupe">Started (UTC)</span>
-                  <p className="font-mono text-mono-sm text-on-surface">{formatUtcTime(selectedIncident.startedAt)}</p>
-                </div>
-                <div className="rounded-sm bg-surface-container-low p-gutter-sm">
-                  <span className="font-label text-label-sm uppercase text-muted-taupe">Acknowledged</span>
-                  <p className="font-mono text-mono-sm text-on-surface">
-                    {formatUtcTime(selectedIncident.acknowledgedAt)}
-                  </p>
-                </div>
-                <div className="rounded-sm bg-surface-container-low p-gutter-sm">
-                  <span className="font-label text-label-sm uppercase text-muted-taupe">Resolved</span>
-                  <p className="font-mono text-mono-sm text-on-surface">
-                    {formatUtcTime(selectedIncident.resolvedAt)}
-                  </p>
-                </div>
+                {[
+                  { label: 'Started (UTC)', val: selectedIncident.startedAt },
+                  { label: 'Acknowledged', val: selectedIncident.acknowledgedAt },
+                  { label: 'Resolved', val: selectedIncident.resolvedAt },
+                ].map((item) => (
+                  <div key={item.label} className="rounded-sm bg-surface-container-low p-gutter-sm">
+                    <span className="font-label text-label-sm uppercase text-muted-taupe">{item.label}</span>
+                    <p className="font-mono text-mono-sm text-on-surface">{formatUtcTime(item.val)}</p>
+                  </div>
+                ))}
               </div>
 
               {/* Dark Error Payload Summary */}

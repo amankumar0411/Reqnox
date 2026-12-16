@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
+import { AlertBanner } from '../components/AlertBanner';
 import { Icon } from '../components/Icon';
+import { SegmentedTabs } from '../components/SegmentedTabs';
 import { reqnoxClient } from '../shared/api/reqnoxClient';
 import { useExtension } from '../shared/state/ExtensionContext';
 import { formatRelativeTime } from '../shared/utils/urlRouting';
@@ -186,64 +188,23 @@ export const AuthSyncScreen: React.FC<AuthSyncScreenProps> = ({ onBackToRunner }
             className="bg-surface-container-lowest border border-outline border-t-2 border-t-apricot-conduit rounded-lg p-4 flex flex-col gap-3"
           >
             {/* Segmented Pill Tabs */}
-            <div
-              className="bg-surface-container-low border border-outline rounded-full p-1 grid grid-cols-2 gap-1"
-              role="tablist"
-              aria-label="Authentication mode"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'signin'}
-                onClick={() => {
-                  setAuthError(null);
-                  setAuthNotice(null);
-                  setMode('signin');
-                }}
-                className={`rounded-full py-1.5 font-label text-label-sm transition-colors duration-state-change ${
-                  mode === 'signin'
-                    ? 'bg-primary text-on-primary'
-                    : 'text-muted-taupe hover:text-on-surface'
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === 'register'}
-                onClick={() => {
-                  setAuthError(null);
-                  setAuthNotice(null);
-                  setMode('register');
-                }}
-                className={`rounded-full py-1.5 font-label text-label-sm transition-colors duration-state-change ${
-                  mode === 'register'
-                    ? 'bg-primary text-on-primary'
-                    : 'text-muted-taupe hover:text-on-surface'
-                }`}
-              >
-                Create Account
-              </button>
-            </div>
+            <SegmentedTabs
+              ariaLabel="Authentication mode"
+              variant="subtle"
+              activeId={mode === 'register' ? 'register' : 'signin'}
+              onSelect={(id) => {
+                setAuthError(null);
+                setAuthNotice(null);
+                setMode(id);
+              }}
+              tabs={[
+                { id: 'signin', label: 'Sign In' },
+                { id: 'register', label: 'Create Account' },
+              ]}
+            />
 
-            {authError && (
-              <div
-                role="alert"
-                className="px-3 py-2 rounded-sm bg-crimson-tint border border-crimson-scarlet/35 text-on-crimson-tint font-body text-body-sm"
-              >
-                {authError}
-              </div>
-            )}
-
-            {authNotice && (
-              <div
-                role="status"
-                className="px-3 py-2 rounded-sm bg-status-up-bg border border-status-up/35 text-on-status-up-bg font-body text-body-sm"
-              >
-                {authNotice}
-              </div>
-            )}
+            {authError && <AlertBanner text={authError} />}
+            {authNotice && <AlertBanner kind="ok" text={authNotice} />}
 
             <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-2.5">
               {mode === 'register' && (

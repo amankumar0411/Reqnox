@@ -23,6 +23,7 @@ import com.reqnox.settings.entity.UserSettings;
 import com.reqnox.settings.service.UserSettingsService;
 import com.reqnox.user.entity.User;
 import com.reqnox.user.service.UserService;
+import com.reqnox.util.AppUtils;
 import com.reqnox.util.SecretRedactor;
 import com.reqnox.workspace.entity.Workspace;
 import com.reqnox.workspace.service.WorkspaceService;
@@ -48,6 +49,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
+import java.util.function.Supplier;
 
 /**
  * Executes manual and monitored HTTP requests with strict SSRF protection,
@@ -103,21 +105,10 @@ public class HttpExecutionService {
     private int maxStoredResponseChars;
 
     public ExecutionResponse executeAdHoc(UUID userId, ExecuteRequestDto dto) {
-        rateLimitService.checkRateLimit("exec:" + userId, maxExecutionsPerMinute);
-        Semaphore slot = rateLimitService.acquireConcurrencySlot("exec-slot:" + userId, maxConcurrentPerUser);
-        try {
+        return executeWithRateLimit(userId, () -> {
             Workspace workspace = workspaceService.resolveWorkspaceOrPersonal(dto.workspaceId(), userId);
-            return executeInternal(
-                userId,
-                workspace,
-                null,
-                null,
-                ExecutionType.MANUAL,
-                dto
-            );
-        } finally {
-            slot.release();
-        }
+            return executeInternal(userId, workspace, null, null, ExecutionType.MANUAL, dto);
+        });
     }
 
     public ExecutionResponse executeSavedRequest(
@@ -126,9 +117,7 @@ public class HttpExecutionService {
         UUID environmentId,
         Boolean captureResponseBody
     ) {
-        rateLimitService.checkRateLimit("exec:" + userId, maxExecutionsPerMinute);
-        Semaphore slot = rateLimitService.acquireConcurrencySlot("exec-slot:" + userId, maxConcurrentPerUser);
-        try {
+        return executeWithRateLimit(userId, () -> {
             ApiRequest saved = apiRequestService.requireOwnedRequest(requestId, userId);
             RequestAuthConfigDto authConfig = apiRequestService.decryptAuthConfig(saved);
 
@@ -157,14 +146,15 @@ public class HttpExecutionService {
                     .toList()
             );
 
-            return executeInternal(
-                userId,
-                saved.getWorkspace(),
-                saved.getId(),
-                null,
-                ExecutionType.MANUAL,
-                dto
-            );
+            return executeInternal(userId, saved.getWorkspace(), saved.getId(), null, ExecutionType.MANUAL, dto);
+        });
+    }
+
+    private ExecutionResponse executeWithRateLimit(UUID userId, Supplier<ExecutionResponse> action) {
+        rateLimitService.checkRateLimit("exec:" + userId, maxExecutionsPerMinute);
+        Semaphore slot = rateLimitService.acquireConcurrencySlot("exec-slot:" + userId, maxConcurrentPerUser);
+        try {
+            return action.get();
         } finally {
             slot.release();
         }
@@ -327,7 +317,7 @@ public class HttpExecutionService {
             .assertionsFailed(failedCount)
             .assertionsResultJson(assertionResults.isEmpty() ? null : toJsonSafe(assertionResults))
             .errorCategory(errorCategory)
-            .errorMessage(truncate(errorMessage, 1000))
+            .errorMessage(AppUtils.truncate(errorMessage, 1000))
             .timedOut(false)
             .executedAt(executedAt)
             .build());
@@ -392,7 +382,7 @@ public class HttpExecutionService {
                 return response;
             }
 
-            String location = findHeaderIgnoreCase(response.headers(), "Location");
+            String location = AppUtils.findHeaderIgnoreCase(response.headers(), "Location");
             if (location == null || location.isBlank()) {
                 return response;
             }
@@ -484,29 +474,31 @@ public class HttpExecutionService {
         boolean hasQuery = baseUrl.contains("?");
         if (params != null) {
             for (KeyValueDto p : params) {
-                if (Boolean.FALSE.equals(p.enabled()) || p.key() == null || p.key().isBlank()) {
-                    continue;
+                if (!Boolean.FALSE.equals(p.enabled()) && p.key() != null && !p.key().isBlank()) {
+                    hasQuery = appendQueryParam(sb, hasQuery, p.key().trim(), p.value(), envVars);
                 }
-                sb.append(hasQuery ? '&' : '?');
-                hasQuery = true;
-                String k = environmentService.substitute(p.key().trim(), envVars);
-                String v = environmentService.substitute(nullToEmpty(p.value()), envVars);
-                sb.append(URLEncoder.encode(k, StandardCharsets.UTF_8))
-                    .append('=')
-                    .append(URLEncoder.encode(v, StandardCharsets.UTF_8));
             }
         }
-
         if (hasApiKeyQuery) {
-            sb.append(hasQuery ? '&' : '?');
-            String k = environmentService.substitute(dto.authConfig().keyName().trim(), envVars);
-            String v = environmentService.substitute(nullToEmpty(dto.authConfig().keyValue()), envVars);
-            sb.append(URLEncoder.encode(k, StandardCharsets.UTF_8))
-                .append('=')
-                .append(URLEncoder.encode(v, StandardCharsets.UTF_8));
+            appendQueryParam(sb, hasQuery, dto.authConfig().keyName().trim(), dto.authConfig().keyValue(), envVars);
         }
-
         return sb.toString();
+    }
+
+    private boolean appendQueryParam(
+        StringBuilder sb,
+        boolean hasQuery,
+        String rawKey,
+        String rawValue,
+        Map<String, String> envVars
+    ) {
+        sb.append(hasQuery ? '&' : '?');
+        String k = environmentService.substitute(rawKey, envVars);
+        String v = environmentService.substitute(nullToEmpty(rawValue), envVars);
+        sb.append(URLEncoder.encode(k, StandardCharsets.UTF_8))
+            .append('=')
+            .append(URLEncoder.encode(v, StandardCharsets.UTF_8));
+        return true;
     }
 
     private byte[] buildRequestBody(
@@ -573,7 +565,7 @@ public class HttpExecutionService {
             .executionType(executionType)
             .requestName(dto.requestName())
             .method(dto.method())
-            .targetUrl(truncate(targetUrl, 2048))
+            .targetUrl(AppUtils.truncate(targetUrl, 2048))
             .statusCode(null)
             .success(false)
             .responseTimeMs(durationMs)
@@ -581,7 +573,7 @@ public class HttpExecutionService {
             .assertionsPassed(0)
             .assertionsFailed(0)
             .errorCategory(errorCategory)
-            .errorMessage(truncate(errorMessage, 1000))
+            .errorMessage(AppUtils.truncate(errorMessage, 1000))
             .timedOut(timedOut)
             .executedAt(executedAt)
             .build());
@@ -623,15 +615,6 @@ public class HttpExecutionService {
         }
     }
 
-    private String findHeaderIgnoreCase(Map<String, String> headers, String target) {
-        for (Map.Entry<String, String> entry : headers.entrySet()) {
-            if (entry.getKey().equalsIgnoreCase(target)) {
-                return entry.getValue();
-            }
-        }
-        return null;
-    }
-
     private long elapsedMs(long startNanos) {
         return Math.max(0L, (System.nanoTime() - startNanos) / 1_000_000L);
     }
@@ -646,12 +629,5 @@ public class HttpExecutionService {
 
     private String nullToEmpty(String s) {
         return s != null ? s : "";
-    }
-
-    private String truncate(String s, int maxLen) {
-        if (s == null || s.length() <= maxLen) {
-            return s;
-        }
-        return s.substring(0, maxLen);
     }
 }

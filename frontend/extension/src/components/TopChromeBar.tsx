@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useExtension } from '../shared/state/ExtensionContext';
 import type { EnvironmentType, SidePanelTab } from '../shared/types/api';
-import { getInitials } from '../shared/utils/urlRouting';
+import { getInitials, navigateExtensionTab } from '../shared/utils/urlRouting';
 import { Icon } from './Icon';
 
 interface TopChromeBarProps {
@@ -55,23 +55,8 @@ export const TopChromeBar: React.FC<TopChromeBarProps> = ({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
 
-  const navigateTo = (tab: SidePanelTab) => {
-    if (compact) {
-      void openSidePanel(tab, true).then((opened) => {
-        if (!opened && onNavigateTab) {
-          onNavigateTab(tab);
-        } else if (opened) {
-          window.close();
-        }
-      });
-      return;
-    }
-    if (onNavigateTab) {
-      onNavigateTab(tab);
-      return;
-    }
-    void setActiveTab(tab);
-  };
+  const navigateTo = (tab: SidePanelTab) =>
+    navigateExtensionTab(tab, compact, openSidePanel, onNavigateTab, setActiveTab);
 
   return (
     <header

@@ -18,6 +18,7 @@ import com.reqnox.settings.entity.UserSettings;
 import com.reqnox.settings.service.UserSettingsService;
 import com.reqnox.user.entity.User;
 import com.reqnox.user.service.UserService;
+import com.reqnox.util.AppUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -74,8 +75,8 @@ public class NotificationOutboxService {
                 .monitorId(event.monitorId())
                 .incidentId(event.incidentId())
                 .eventType(event.eventType())
-                .title(truncate(event.subject(), 255))
-                .message(truncate(event.summary(), 1000))
+                .title(AppUtils.truncate(event.subject(), 255))
+                .message(AppUtils.truncate(event.summary(), 1000))
                 .read(false)
                 .build());
         }
@@ -114,7 +115,7 @@ public class NotificationOutboxService {
                 .incidentId(event.incidentId())
                 .eventType(event.eventType())
                 .dedupKey(dedupKey)
-                .subject(truncate(event.subject(), 255))
+                .subject(AppUtils.truncate(event.subject(), 255))
                 .payloadJson(safePayload)
                 .status(OutboxStatus.PENDING)
                 .attemptCount(0)
@@ -204,10 +205,5 @@ public class NotificationOutboxService {
         payload.put("responseTimeMs", event.responseTimeMs());
         payload.put("occurredAt", event.occurredAt().toString());
         return jsonMapper.writeValueAsString(payload);
-    }
-
-    private String truncate(String s, int max) {
-        if (s == null || s.length() <= max) return s;
-        return s.substring(0, max);
     }
 }

@@ -15,6 +15,7 @@ import com.reqnox.execution.service.SsrfProtectionService;
 import com.reqnox.notification.service.NotificationDeliveryService;
 import com.reqnox.user.entity.User;
 import com.reqnox.user.service.UserService;
+import com.reqnox.util.AppUtils;
 import com.reqnox.util.CryptoService;
 import com.reqnox.workspace.entity.Workspace;
 import com.reqnox.workspace.service.WorkspaceService;
@@ -87,17 +88,7 @@ public class AlertService {
             : request.eventTypes().stream().distinct().toList();
         int cooldown = request.cooldownSeconds() != null ? request.cooldownSeconds() : 300;
 
-        List<AlertRule> rules = events.stream()
-            .map(evt -> AlertRule.builder()
-                .workspace(workspace)
-                .owner(owner)
-                .monitorId(request.monitorId())
-                .channel(channel)
-                .eventType(evt)
-                .cooldownSeconds(cooldown)
-                .enabled(channel.isEnabled())
-                .build())
-            .toList();
+        List<AlertRule> rules = buildAlertRules(workspace, owner, request.monitorId(), channel, events, cooldown);
         ruleRepository.saveAll(rules);
 
         return AlertResponse.from(channel, rules);
@@ -107,18 +98,14 @@ public class AlertService {
     public AlertResponse updateAlert(UUID alertId, UUID userId, UpdateAlertRequest request) {
         AlertChannel channel = requireOwnedChannel(alertId, userId);
 
-        if (request.name() != null && !request.name().isBlank()) {
-            channel.setName(request.name().trim());
-        }
+        AppUtils.applyIfNotBlank(request.name(), channel::setName);
         if (request.target() != null && !request.target().isBlank()) {
             String trimmed = request.target().trim();
             validateTarget(channel.getChannelType(), trimmed);
             channel.setTargetConfigEncrypted(cryptoService.encrypt(trimmed));
             channel.setTargetPreview(maskTarget(channel.getChannelType(), trimmed));
         }
-        if (request.enabled() != null) {
-            channel.setEnabled(request.enabled());
-        }
+        AppUtils.applyIfNotNull(request.enabled(), channel::setEnabled);
         channel = channelRepository.save(channel);
 
         List<AlertRule> existingRules = ruleRepository.findAllByChannelId(channel.getId());
@@ -133,30 +120,20 @@ public class AlertService {
             ruleRepository.deleteAllByChannelId(channel.getId());
             int cooldown = request.cooldownSeconds() != null ? request.cooldownSeconds() : currentCooldown;
             UUID monitorId = request.monitorId() != null ? request.monitorId() : currentMonitorId;
-            AlertChannel finalChannel = channel;
-            List<AlertRule> newRules = request.eventTypes().stream().distinct()
-                .map(evt -> AlertRule.builder()
-                    .workspace(finalChannel.getWorkspace())
-                    .owner(finalChannel.getOwner())
-                    .monitorId(monitorId)
-                    .channel(finalChannel)
-                    .eventType(evt)
-                    .cooldownSeconds(cooldown)
-                    .enabled(finalChannel.isEnabled())
-                    .build())
-                .toList();
+            List<AlertRule> newRules = buildAlertRules(
+                channel.getWorkspace(),
+                channel.getOwner(),
+                monitorId,
+                channel,
+                request.eventTypes().stream().distinct().toList(),
+                cooldown
+            );
             existingRules = ruleRepository.saveAll(newRules);
         } else {
             for (AlertRule rule : existingRules) {
-                if (request.cooldownSeconds() != null) {
-                    rule.setCooldownSeconds(request.cooldownSeconds());
-                }
-                if (request.monitorId() != null) {
-                    rule.setMonitorId(request.monitorId());
-                }
-                if (request.enabled() != null) {
-                    rule.setEnabled(request.enabled());
-                }
+                AppUtils.applyIfNotNull(request.cooldownSeconds(), rule::setCooldownSeconds);
+                AppUtils.applyIfNotNull(request.monitorId(), rule::setMonitorId);
+                AppUtils.applyIfNotNull(request.enabled(), rule::setEnabled);
             }
             existingRules = ruleRepository.saveAll(existingRules);
         }
@@ -191,6 +168,27 @@ public class AlertService {
     private AlertChannel requireOwnedChannel(UUID id, UUID userId) {
         return channelRepository.findByIdAndOwnerId(id, userId)
             .orElseThrow(() -> new ResourceNotFoundException("Alert channel not found"));
+    }
+
+    private List<AlertRule> buildAlertRules(
+        Workspace workspace,
+        User owner,
+        UUID monitorId,
+        AlertChannel channel,
+        List<AlertEventType> events,
+        int cooldown
+    ) {
+        return events.stream()
+            .map(evt -> AlertRule.builder()
+                .workspace(workspace)
+                .owner(owner)
+                .monitorId(monitorId)
+                .channel(channel)
+                .eventType(evt)
+                .cooldownSeconds(cooldown)
+                .enabled(channel.isEnabled())
+                .build())
+            .toList();
     }
 
     private void validateTarget(ChannelType type, String target) {

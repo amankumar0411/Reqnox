@@ -188,35 +188,32 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
   return envelope.data;
 }
 
+function buildQueryPath(basePath: string, params: Record<string, string | number | boolean | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') qs.set(k, String(v));
+  }
+  const str = qs.toString();
+  return str ? `${basePath}?${str}` : basePath;
+}
+
+async function persistAuthResponse(
+  path: string,
+  payload: LoginRequest | RegisterRequest
+): Promise<AuthResponse> {
+  const data = await apiRequest<AuthResponse>(path, {
+    method: 'POST',
+    auth: false,
+    body: JSON.stringify(payload),
+  });
+  await saveAuthBundle({ accessToken: data.accessToken, refreshToken: data.refreshToken, user: data.user });
+  return data;
+}
+
 export const reqnoxClient = {
   // Authentication
-  async login(payload: LoginRequest): Promise<AuthResponse> {
-    const data = await apiRequest<AuthResponse>('/api/v1/auth/login', {
-      method: 'POST',
-      auth: false,
-      body: JSON.stringify(payload),
-    });
-    await saveAuthBundle({
-      accessToken: data.accessToken,
-      refreshToken: data.refreshToken,
-      user: data.user,
-    });
-    return data;
-  },
-
-  async register(payload: RegisterRequest): Promise<AuthResponse> {
-    const data = await apiRequest<AuthResponse>('/api/v1/auth/register', {
-      method: 'POST',
-      auth: false,
-      body: JSON.stringify(payload),
-    });
-    await saveAuthBundle({
-      accessToken: data.accessToken,
-      refreshToken: data.refreshToken,
-      user: data.user,
-    });
-    return data;
-  },
+  login: (payload: LoginRequest) => persistAuthResponse('/api/v1/auth/login', payload),
+  register: (payload: RegisterRequest) => persistAuthResponse('/api/v1/auth/register', payload),
 
   async logout(): Promise<void> {
     const { refreshToken } = await getAuthBundle();
@@ -270,10 +267,9 @@ export const reqnoxClient = {
 
   // Collections
   listCollections(workspaceId?: string, search?: string): Promise<PagedResponse<CollectionSummaryResponse>> {
-    const params = new URLSearchParams({ size: '50' });
-    if (workspaceId) params.set('workspaceId', workspaceId);
-    if (search?.trim()) params.set('search', search.trim());
-    return apiRequest<PagedResponse<CollectionSummaryResponse>>(`/api/v1/collections?${params.toString()}`);
+    return apiRequest<PagedResponse<CollectionSummaryResponse>>(
+      buildQueryPath('/api/v1/collections', { size: 50, workspaceId, search: search?.trim() })
+    );
   },
 
   createCollection(payload: {
@@ -327,10 +323,9 @@ export const reqnoxClient = {
   },
 
   listRequests(workspaceId?: string, search?: string): Promise<PagedResponse<ApiRequestResponse>> {
-    const params = new URLSearchParams({ size: '50' });
-    if (workspaceId) params.set('workspaceId', workspaceId);
-    if (search?.trim()) params.set('search', search.trim());
-    return apiRequest<PagedResponse<ApiRequestResponse>>(`/api/v1/requests?${params.toString()}`);
+    return apiRequest<PagedResponse<ApiRequestResponse>>(
+      buildQueryPath('/api/v1/requests', { size: 50, workspaceId, search: search?.trim() })
+    );
   },
 
   saveRequest(payload: SaveApiRequestDto): Promise<ApiRequestResponse> {
@@ -370,10 +365,7 @@ export const reqnoxClient = {
 
   // Environments
   listEnvironments(workspaceId?: string): Promise<EnvironmentResponse[]> {
-    const params = new URLSearchParams();
-    if (workspaceId) params.set('workspaceId', workspaceId);
-    const qs = params.toString();
-    return apiRequest<EnvironmentResponse[]>(`/api/v1/environments${qs ? `?${qs}` : ''}`);
+    return apiRequest<EnvironmentResponse[]>(buildQueryPath('/api/v1/environments', { workspaceId }));
   },
 
   createEnvironment(payload: {
@@ -423,9 +415,9 @@ export const reqnoxClient = {
 
   // Execution History
   listExecutions(workspaceId?: string, size = 30): Promise<PagedResponse<ExecutionHistoryItem>> {
-    const params = new URLSearchParams({ size: String(size) });
-    if (workspaceId) params.set('workspaceId', workspaceId);
-    return apiRequest<PagedResponse<ExecutionHistoryItem>>(`/api/v1/executions?${params.toString()}`);
+    return apiRequest<PagedResponse<ExecutionHistoryItem>>(
+      buildQueryPath('/api/v1/executions', { size, workspaceId })
+    );
   },
 
   getExecutionDetail(executionId: string): Promise<ExecutionHistoryItem> {
@@ -434,9 +426,9 @@ export const reqnoxClient = {
 
   // Monitors
   listMonitors(workspaceId?: string): Promise<PagedResponse<MonitorResponse>> {
-    const params = new URLSearchParams({ size: '50' });
-    if (workspaceId) params.set('workspaceId', workspaceId);
-    return apiRequest<PagedResponse<MonitorResponse>>(`/api/v1/monitors?${params.toString()}`);
+    return apiRequest<PagedResponse<MonitorResponse>>(
+      buildQueryPath('/api/v1/monitors', { size: 50, workspaceId })
+    );
   },
 
   createMonitor(payload: CreateMonitorRequest): Promise<MonitorResponse> {
@@ -466,8 +458,9 @@ export const reqnoxClient = {
 
   // Notifications
   listNotifications(unreadOnly = false): Promise<NotificationInboxResponse> {
-    const params = new URLSearchParams({ unreadOnly: String(unreadOnly), size: '25' });
-    return apiRequest<NotificationInboxResponse>(`/api/v1/notifications?${params.toString()}`);
+    return apiRequest<NotificationInboxResponse>(
+      buildQueryPath('/api/v1/notifications', { unreadOnly, size: 25 })
+    );
   },
 
   markNotificationRead(notificationId: string): Promise<NotificationResponse> {
@@ -484,9 +477,9 @@ export const reqnoxClient = {
 
   // Incidents
   listOpenIncidents(workspaceId?: string): Promise<PagedResponse<IncidentResponse>> {
-    const params = new URLSearchParams({ status: 'OPEN', size: '20' });
-    if (workspaceId) params.set('workspaceId', workspaceId);
-    return apiRequest<PagedResponse<IncidentResponse>>(`/api/v1/incidents?${params.toString()}`);
+    return apiRequest<PagedResponse<IncidentResponse>>(
+      buildQueryPath('/api/v1/incidents', { status: 'OPEN', size: 20, workspaceId })
+    );
   },
 
   acknowledgeIncident(incidentId: string): Promise<IncidentResponse> {

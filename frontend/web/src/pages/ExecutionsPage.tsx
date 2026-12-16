@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon } from '../components/Icon';
+import { PageHeader } from '../components/PageHeader';
+import { PillSelector } from '../components/PillSelector';
 import { ToastBanner, type FeedbackState } from '../components/ToastBanner';
 import { executionApi, monitorApi } from '../shared/api/api';
-import { ApiClientError } from '../shared/api/httpClient';
 import { useAuth } from '../shared/context/AuthContext';
 import type {
   AssertionResult,
@@ -11,11 +12,14 @@ import type {
   ExecutionType,
   Monitor,
 } from '../shared/types/api';
+import { getErrorMessage, runWithFeedback } from '../shared/utils/feedback';
 import {
+  downloadBlob,
   formatBytes,
   formatUtcTime,
   httpStatusBadgeClass,
   methodBadgeStyle,
+  safeJsonParse,
 } from '../shared/utils/formatters';
 
 const EXEC_TYPES: (ExecutionType | 'ALL')[] = ['ALL', 'MANUAL', 'SCHEDULED', 'RETRY'];
@@ -55,10 +59,7 @@ export function ExecutionsPage() {
       setTotalPages(Math.max(1, res.totalPages));
       setTotalElements(res.totalElements);
     } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Unable to fetch execution ledger',
-      });
+      setFeedback({ tone: 'error', message: getErrorMessage(err, 'Unable to fetch execution ledger') });
     } finally {
       setLoading(false);
     }
@@ -75,20 +76,13 @@ export function ExecutionsPage() {
       .catch(() => null);
   }, [activeWorkspaceId]);
 
-  const handleInspect = async (id: string) => {
-    try {
-      const detail = await executionApi.get(id);
-      setSelectedDetail(detail);
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Could not load execution detail',
-      });
-    }
-  };
+  const handleInspect = (id: string) =>
+    runWithFeedback(setFeedback, 'Could not load execution detail', async () => {
+      setSelectedDetail(await executionApi.get(id));
+    });
 
-  const handleExportCsv = async () => {
-    try {
+  const handleExportCsv = () =>
+    runWithFeedback(setFeedback, 'CSV export failed', async () => {
       const parsedStatus = statusCodeFilter.trim() ? Number(statusCodeFilter.trim()) : undefined;
       const csv = await executionApi.exportCsv({
         workspaceId: activeWorkspaceId,
@@ -97,87 +91,50 @@ export function ExecutionsPage() {
         statusCode: Number.isFinite(parsedStatus) ? parsedStatus : undefined,
         search: search.trim() || undefined,
       });
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-      const href = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = href;
-      a.download = `reqnox-executions-${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(href);
-      setFeedback({ tone: 'success', message: 'Execution history CSV exported.' });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'CSV export failed',
-      });
-    }
-  };
+      downloadBlob(csv, `reqnox-executions-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8');
+      return { tone: 'success', message: 'Execution history CSV exported.' };
+    });
 
-  const handleClearHistory = async () => {
+  const handleClearHistory = () => {
     if (!window.confirm('Clear all execution history for the active workspace?')) return;
-    try {
+    void runWithFeedback(setFeedback, 'Failed to clear history', async () => {
       const res = await executionApi.clearAll(activeWorkspaceId);
       setSelectedDetail(null);
       await loadHistory();
-      setFeedback({ tone: 'info', message: `Cleared ${res.deletedCount} execution record(s).` });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Failed to clear history',
-      });
-    }
+      return { tone: 'info', message: `Cleared ${res.deletedCount} execution record(s).` };
+    });
   };
 
-  const parsedHeaders: Record<string, string> = (() => {
-    if (!selectedDetail?.responseHeadersJson) return {};
-    try {
-      return JSON.parse(selectedDetail.responseHeadersJson) as Record<string, string>;
-    } catch {
-      return {};
-    }
-  })();
-
-  const parsedAssertions: AssertionResult[] = (() => {
-    if (!selectedDetail?.assertionsResultJson) return [];
-    try {
-      return JSON.parse(selectedDetail.assertionsResultJson) as AssertionResult[];
-    } catch {
-      return [];
-    }
-  })();
+  const parsedHeaders = safeJsonParse<Record<string, string>>(selectedDetail?.responseHeadersJson, {});
+  const parsedAssertions = safeJsonParse<AssertionResult[]>(selectedDetail?.assertionsResultJson, []);
 
   return (
     <div className="flex flex-col gap-gutter-lg max-w-[1480px] mx-auto">
-      <section className="flex flex-wrap items-end justify-between gap-gutter-md border-b border-outline pb-gutter-lg">
-        <div>
-          <span className="font-mono text-mono-sm text-crimson-scarlet uppercase">07 / EXECUTION LEDGER</span>
-          <h1 className="font-display text-display-lg-mobile lg:text-display-lg text-on-surface">
-            Execution Ledger &amp; Audit Trail
-          </h1>
-          <p className="font-body text-body-md text-muted-taupe">
-            {totalElements.toLocaleString()} recorded probe and studio runs with secret header redaction.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-gutter-sm">
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-gutter-xs rounded-full bg-surface-container-lowest border border-outline-pill px-gutter-md py-gutter-xs font-label text-label-lg hover:border-primary"
-          >
-            <Icon name="download" size={15} />
-            <span>Export CSV</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleClearHistory}
-            className="inline-flex items-center gap-gutter-xs rounded-full bg-crimson-tint text-crimson-scarlet border border-crimson-scarlet/30 px-gutter-md py-gutter-xs font-label text-label-lg hover:bg-crimson-scarlet hover:text-on-crimson-scarlet transition-colors"
-          >
-            <Icon name="delete" size={15} />
-            <span>Clear History</span>
-          </button>
-        </div>
-      </section>
+      <PageHeader
+        eyebrow="07 / EXECUTION LEDGER"
+        title="Execution Ledger & Audit Trail"
+        subtitle={`${totalElements.toLocaleString()} recorded probe and studio runs with secret header redaction.`}
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-gutter-xs rounded-full bg-surface-container-lowest border border-outline-pill px-gutter-md py-gutter-xs font-label text-label-lg hover:border-primary"
+            >
+              <Icon name="download" size={15} />
+              <span>Export CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleClearHistory}
+              className="inline-flex items-center gap-gutter-xs rounded-full bg-crimson-tint text-crimson-scarlet border border-crimson-scarlet/30 px-gutter-md py-gutter-xs font-label text-label-lg hover:bg-crimson-scarlet hover:text-on-crimson-scarlet transition-colors"
+            >
+              <Icon name="delete" size={15} />
+              <span>Clear History</span>
+            </button>
+          </>
+        }
+      />
 
       {feedback && <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />}
 
@@ -194,25 +151,14 @@ export function ExecutionsPage() {
           className="flex-1 min-w-[200px] rounded-full bg-surface-container-low border border-outline-pill px-gutter-md py-gutter-xs text-body-md focus:border-primary focus:ring-0"
         />
 
-        <div className="flex flex-wrap gap-gutter-xs">
-          {EXEC_TYPES.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => {
-                setExecType(t);
-                setPage(0);
-              }}
-              className={`rounded-full px-gutter-md py-gutter-xs font-label text-label-sm border ${
-                execType === t
-                  ? 'bg-primary text-on-primary border-primary'
-                  : 'border-outline-pill text-muted-taupe hover:text-on-surface'
-              }`}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
+        <PillSelector
+          options={EXEC_TYPES}
+          value={execType}
+          onChange={(t) => {
+            setExecType(t);
+            setPage(0);
+          }}
+        />
 
         <input
           type="number"

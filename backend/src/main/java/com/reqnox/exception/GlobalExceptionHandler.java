@@ -13,7 +13,6 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.LockedException;
 import org.springframework.security.core.AuthenticationException;
-import org.springframework.validation.FieldError;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -23,7 +22,6 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -57,17 +55,10 @@ public class GlobalExceptionHandler {
         MethodArgumentNotValidException ex,
         HttpServletRequest request
     ) {
-        List<ApiErrorResponse.ApiFieldError> errors = new ArrayList<>();
-        for (FieldError error : ex.getBindingResult().getFieldErrors()) {
-            errors.add(new ApiErrorResponse.ApiFieldError(error.getField(), error.getDefaultMessage()));
-        }
-        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-            .body(ApiErrorResponse.withErrors(
-                "VALIDATION_ERROR",
-                "Validation failed",
-                errors,
-                request.getRequestURI()
-            ));
+        List<ApiErrorResponse.ApiFieldError> errors = ex.getBindingResult().getFieldErrors().stream()
+            .map(error -> new ApiErrorResponse.ApiFieldError(error.getField(), error.getDefaultMessage()))
+            .toList();
+        return validationErrorResponse(errors, request);
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
@@ -78,6 +69,13 @@ public class GlobalExceptionHandler {
         List<ApiErrorResponse.ApiFieldError> errors = ex.getConstraintViolations().stream()
             .map(v -> new ApiErrorResponse.ApiFieldError(v.getPropertyPath().toString(), v.getMessage()))
             .toList();
+        return validationErrorResponse(errors, request);
+    }
+
+    private ResponseEntity<ApiErrorResponse> validationErrorResponse(
+        List<ApiErrorResponse.ApiFieldError> errors,
+        HttpServletRequest request
+    ) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
             .body(ApiErrorResponse.withErrors(
                 "VALIDATION_ERROR",

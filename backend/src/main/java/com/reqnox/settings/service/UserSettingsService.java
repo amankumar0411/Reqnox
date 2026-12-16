@@ -6,6 +6,7 @@ import com.reqnox.settings.dto.UserSettingsResponse;
 import com.reqnox.settings.entity.UserSettings;
 import com.reqnox.settings.repository.UserSettingsRepository;
 import com.reqnox.user.entity.User;
+import com.reqnox.util.AppUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,21 +51,11 @@ public class UserSettingsService {
         UserSettings settings = userSettingsRepository.findByUserId(user.getId())
             .orElseGet(() -> createDefaultsForUser(user));
 
-        if (request.defaultTimeoutMs() != null) {
-            settings.setDefaultTimeoutMs(request.defaultTimeoutMs());
-        }
-        if (request.followRedirects() != null) {
-            settings.setFollowRedirects(request.followRedirects());
-        }
-        if (request.saveResponseBody() != null) {
-            settings.setSaveResponseBody(request.saveResponseBody());
-        }
-        if (request.emailNotificationsEnabled() != null) {
-            settings.setEmailNotificationsEnabled(request.emailNotificationsEnabled());
-        }
-        if (request.inAppNotificationsEnabled() != null) {
-            settings.setInAppNotificationsEnabled(request.inAppNotificationsEnabled());
-        }
+        AppUtils.applyIfNotNull(request.defaultTimeoutMs(), settings::setDefaultTimeoutMs);
+        AppUtils.applyIfNotNull(request.followRedirects(), settings::setFollowRedirects);
+        AppUtils.applyIfNotNull(request.saveResponseBody(), settings::setSaveResponseBody);
+        AppUtils.applyIfNotNull(request.emailNotificationsEnabled(), settings::setEmailNotificationsEnabled);
+        AppUtils.applyIfNotNull(request.inAppNotificationsEnabled(), settings::setInAppNotificationsEnabled);
         if (request.timezone() != null) {
             String trimmedZone = request.timezone().trim();
             try {

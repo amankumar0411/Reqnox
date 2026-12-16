@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
+import { PageHeader } from '../components/PageHeader';
+import { PillSelector } from '../components/PillSelector';
 import { ToastBanner, type FeedbackState } from '../components/ToastBanner';
 import { monitorApi } from '../shared/api/api';
-import { ApiClientError } from '../shared/api/httpClient';
 import { useAuth } from '../shared/context/AuthContext';
 import type {
   ExecutionHistoryItem,
@@ -13,6 +14,7 @@ import type {
   MonitorStats,
   MonitorStatus,
 } from '../shared/types/api';
+import { getErrorMessage, runWithFeedback } from '../shared/utils/feedback';
 import {
   formatRelativeTime,
   httpStatusBadgeClass,
@@ -67,10 +69,7 @@ export function MonitorsPage() {
         return res.items[0]?.id ?? null;
       });
     } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Unable to load monitors',
-      });
+      setFeedback({ tone: 'error', message: getErrorMessage(err, 'Unable to load monitors') });
     } finally {
       setLoading(false);
     }
@@ -104,41 +103,28 @@ export function MonitorsPage() {
     setRunningId(monitor.id);
     setFeedback(null);
     try {
-      const res = await monitorApi.runNow(monitor.id);
-      setFeedback({
-        tone: res.success ? 'success' : 'error',
-        message: `"${monitor.name}" probe returned ${res.statusCode ?? res.errorCategory} in ${res.responseTimeMs} ms.`,
-      });
-      await loadMonitors();
-      await loadSelectedTelemetry();
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Manual probe failed',
+      await runWithFeedback(setFeedback, 'Manual probe failed', async () => {
+        const res = await monitorApi.runNow(monitor.id);
+        await loadMonitors();
+        await loadSelectedTelemetry();
+        return {
+          tone: res.success ? 'success' : 'error',
+          message: `"${monitor.name}" probe returned ${res.statusCode ?? res.errorCategory} in ${res.responseTimeMs} ms.`,
+        };
       });
     } finally {
       setRunningId(null);
     }
   };
 
-  const handleTogglePause = async (monitor: Monitor) => {
-    try {
-      if (monitor.enabled && monitor.status !== 'PAUSED') {
-        await monitorApi.pause(monitor.id);
-        setFeedback({ tone: 'info', message: `Paused "${monitor.name}".` });
-      } else {
-        await monitorApi.resume(monitor.id);
-        setFeedback({ tone: 'success', message: `Resumed "${monitor.name}".` });
-      }
+  const handleTogglePause = (monitor: Monitor) =>
+    runWithFeedback(setFeedback, 'Could not change monitor state', async () => {
+      const pausing = monitor.enabled && monitor.status !== 'PAUSED';
+      await (pausing ? monitorApi.pause(monitor.id) : monitorApi.resume(monitor.id));
       await loadMonitors();
       await loadSelectedTelemetry();
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Could not change monitor state',
-      });
-    }
-  };
+      return { tone: pausing ? 'info' : 'success', message: `${pausing ? 'Paused' : 'Resumed'} "${monitor.name}".` };
+    });
 
   const openCreateMonitorDrawer = () => {
     setEditingMonitorId(null);
@@ -170,96 +156,63 @@ export function MonitorsPage() {
 
   const handleCreateMonitor = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
+    await runWithFeedback(setFeedback, 'Failed to save monitor', async () => {
+      const basePayload = {
+        environmentId: formEnvId || undefined,
+        name: formName.trim(),
+        method: formMethod,
+        url: formUrl.trim(),
+        interval: formInterval,
+        expectedStatusCode: formExpectedStatus,
+        maxResponseTimeMs: formMaxLatency,
+        failureThreshold: formFailureThreshold,
+        recoveryThreshold: formRecoveryThreshold,
+      };
       if (editingMonitorId) {
-        const updated = await monitorApi.update(editingMonitorId, {
-          environmentId: formEnvId || undefined,
-          name: formName.trim(),
-          method: formMethod,
-          url: formUrl.trim(),
-          interval: formInterval,
-          expectedStatusCode: formExpectedStatus,
-          maxResponseTimeMs: formMaxLatency,
-          failureThreshold: formFailureThreshold,
-          recoveryThreshold: formRecoveryThreshold,
-        });
+        const updated = await monitorApi.update(editingMonitorId, basePayload);
         setShowCreateDrawer(false);
         setEditingMonitorId(null);
         await loadMonitors();
-        setFeedback({ tone: 'success', message: `Updated monitor "${updated.name}".` });
-      } else {
-        const created = await monitorApi.create({
-          workspaceId: activeWorkspaceId,
-          environmentId: formEnvId || undefined,
-          name: formName.trim(),
-          method: formMethod,
-          url: formUrl.trim(),
-          interval: formInterval,
-          expectedStatusCode: formExpectedStatus,
-          maxResponseTimeMs: formMaxLatency,
-          failureThreshold: formFailureThreshold,
-          recoveryThreshold: formRecoveryThreshold,
-          enabled: true,
-          notifyOnDown: true,
-          notifyOnRecovery: true,
-        });
-        setShowCreateDrawer(false);
-        setSearchParams({});
-        setFormName('');
-        setSelectedId(created.id);
-        await loadMonitors();
-        setFeedback({ tone: 'success', message: `Monitor "${created.name}" scheduled (${created.interval}).` });
+        return { tone: 'success', message: `Updated monitor "${updated.name}".` };
       }
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Failed to save monitor',
+      const created = await monitorApi.create({
+        ...basePayload,
+        workspaceId: activeWorkspaceId,
+        enabled: true,
+        notifyOnDown: true,
+        notifyOnRecovery: true,
       });
-    }
+      setShowCreateDrawer(false);
+      setSearchParams({});
+      setFormName('');
+      setSelectedId(created.id);
+      await loadMonitors();
+      return { tone: 'success', message: `Monitor "${created.name}" scheduled (${created.interval}).` };
+    });
   };
 
   return (
     <div className="flex flex-col gap-gutter-lg max-w-[1440px] mx-auto">
-      <section className="flex flex-wrap items-end justify-between gap-gutter-md border-b border-outline pb-gutter-lg">
-        <div>
-          <span className="font-mono text-mono-sm text-crimson-scarlet uppercase">05 / AUTOMATED MONITORS</span>
-          <h1 className="font-display text-display-lg-mobile lg:text-display-lg text-on-surface">
-            Automated Endpoint Monitors
-          </h1>
-          <p className="font-body text-body-md text-muted-taupe">
-            Database-scheduled probes with atomic leases, threshold detection, and instant manual checks.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={openCreateMonitorDrawer}
-          className="inline-flex items-center gap-gutter-xs rounded-full bg-primary text-on-primary px-gutter-lg py-gutter-sm font-label text-label-lg hover:bg-crimson-scarlet transition-colors duration-pill-invert"
-        >
-          <Icon name="add" size={16} />
-          <span>Create Monitor</span>
-        </button>
-      </section>
+      <PageHeader
+        eyebrow="05 / AUTOMATED MONITORS"
+        title="Automated Endpoint Monitors"
+        subtitle="Database-scheduled probes with atomic leases, threshold detection, and instant manual checks."
+        actions={
+          <button
+            type="button"
+            onClick={openCreateMonitorDrawer}
+            className="inline-flex items-center gap-gutter-xs rounded-full bg-primary text-on-primary px-gutter-lg py-gutter-sm font-label text-label-lg hover:bg-crimson-scarlet transition-colors duration-pill-invert"
+          >
+            <Icon name="add" size={16} />
+            <span>Create Monitor</span>
+          </button>
+        }
+      />
 
       {feedback && <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />}
 
       {/* Status Filter Pills */}
-      <div className="flex flex-wrap items-center gap-gutter-xs">
-        {STATUS_FILTERS.map((st) => (
-          <button
-            key={st}
-            type="button"
-            onClick={() => setStatusFilter(st)}
-            className={`rounded-full px-gutter-md py-gutter-xs font-label text-label-sm border transition-colors ${
-              statusFilter === st
-                ? 'bg-primary text-on-primary border-primary'
-                : 'bg-surface-container-lowest border-outline-pill text-muted-taupe hover:text-on-surface'
-            }`}
-          >
-            {st}
-          </button>
-        ))}
-      </div>
+      <PillSelector options={STATUS_FILTERS} value={statusFilter} onChange={setStatusFilter} />
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
         {/* Left Fleet Cards */}

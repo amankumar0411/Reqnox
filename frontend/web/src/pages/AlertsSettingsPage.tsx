@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
+import { PageHeader } from '../components/PageHeader';
 import { ToastBanner, type FeedbackState } from '../components/ToastBanner';
 import {
   alertApi,
@@ -9,7 +10,6 @@ import {
   userApi,
   workspaceApi,
 } from '../shared/api/api';
-import { ApiClientError } from '../shared/api/httpClient';
 import { useAuth } from '../shared/context/AuthContext';
 import type {
   AlertChannelItem,
@@ -18,6 +18,7 @@ import type {
   NotificationItem,
   UserSettings,
 } from '../shared/types/api';
+import { runWithFeedback } from '../shared/utils/feedback';
 import { formatRelativeTime } from '../shared/utils/formatters';
 
 type SettingsTab = 'channels' | 'inbox' | 'workspaces' | 'account';
@@ -100,7 +101,7 @@ export function AlertsSettingsPage() {
   }, [user?.fullName]);
 
   const loadAll = useCallback(async () => {
-    try {
+    await runWithFeedback(setFeedback, 'Unable to load settings', async () => {
       const [al, inbox, st] = await Promise.all([
         alertApi.list(activeWorkspaceId),
         notificationApi.list({ unreadOnly: false, page: 0, size: 30 }),
@@ -111,12 +112,7 @@ export function AlertsSettingsPage() {
       setUnreadCount(inbox.unreadCount);
       setUnreadNotifications(inbox.unreadCount);
       setSettings(st);
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Unable to load settings',
-      });
-    }
+    });
   }, [activeWorkspaceId, setUnreadNotifications]);
 
   useEffect(() => {
@@ -125,7 +121,7 @@ export function AlertsSettingsPage() {
 
   const handleCreateAlert = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
+    await runWithFeedback(setFeedback, 'Failed to create alert channel', async () => {
       await alertApi.create({
         workspaceId: activeWorkspaceId,
         name: alertName.trim(),
@@ -138,111 +134,69 @@ export function AlertsSettingsPage() {
       setAlertName('');
       setAlertTarget('');
       await loadAll();
-      setFeedback({ tone: 'success', message: 'Alert channel created.' });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Failed to create alert channel',
-      });
-    }
+      return { tone: 'success', message: 'Alert channel created.' };
+    });
   };
 
   const handleSendTest = async (id: string) => {
     setTestingAlertId(id);
     try {
-      await alertApi.test(id);
-      setFeedback({ tone: 'success', message: 'Test alert dispatched.' });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Test delivery failed',
+      await runWithFeedback(setFeedback, 'Test delivery failed', async () => {
+        await alertApi.test(id);
+        return { tone: 'success', message: 'Test alert dispatched.' };
       });
     } finally {
       setTestingAlertId(null);
     }
   };
 
-  const handleSaveSettings = async (patch: Partial<Omit<UserSettings, 'updatedAt'>>) => {
-    try {
-      const updated = await settingsApi.update(patch);
-      setSettings(updated);
-      setFeedback({ tone: 'success', message: 'Execution & notification preferences saved.' });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Could not update preferences',
-      });
-    }
-  };
+  const handleSaveSettings = (patch: Partial<Omit<UserSettings, 'updatedAt'>>) =>
+    runWithFeedback(setFeedback, 'Could not update preferences', async () => {
+      setSettings(await settingsApi.update(patch));
+      return { tone: 'success', message: 'Execution & notification preferences saved.' };
+    });
 
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
+    await runWithFeedback(setFeedback, 'Failed to update profile', async () => {
       await userApi.updateProfile(fullName.trim());
       await refreshUserProfile();
-      setFeedback({ tone: 'success', message: 'Profile name updated.' });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Failed to update profile',
-      });
-    }
+      return { tone: 'success', message: 'Profile name updated.' };
+    });
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
+    await runWithFeedback(setFeedback, 'Failed to update password', async () => {
       await userApi.changePassword(currentPassword, newPassword);
       setCurrentPassword('');
       setNewPassword('');
-      setFeedback({ tone: 'success', message: 'Password updated cleanly.' });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Failed to update password',
-      });
-    }
+      return { tone: 'success', message: 'Password updated cleanly.' };
+    });
   };
 
   const handleDeleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!window.confirm('Permanently erase your account and all workspaces? This cannot be undone.')) return;
-    try {
+    await runWithFeedback(setFeedback, 'Account deletion failed', async () => {
       await userApi.deleteAccount(deletePassword);
       clearSession();
       navigate('/login');
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Account deletion failed',
-      });
-    }
+    });
   };
 
-  const handleToggleAlertEnabled = async (al: AlertChannelItem) => {
-    try {
+  const handleToggleAlertEnabled = (al: AlertChannelItem) =>
+    runWithFeedback(setFeedback, 'Could not toggle alert status', async () => {
       await alertApi.update(al.id, { enabled: !al.enabled });
       await loadAll();
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Could not toggle alert status',
-      });
-    }
-  };
+    });
 
   return (
     <div className="flex flex-col gap-gutter-lg max-w-[1320px] mx-auto">
-      <section className="flex flex-wrap items-end justify-between gap-gutter-md border-b border-outline pb-gutter-lg">
-        <div>
-          <span className="font-mono text-mono-sm text-crimson-scarlet uppercase">
-            08 / ALERTS, WORKSPACES &amp; ACCOUNT
-          </span>
-          <h1 className="font-display text-display-lg-mobile lg:text-display-lg text-on-surface">
-            Alerts, Inbox &amp; System Preferences
-          </h1>
-        </div>
-      </section>
+      <PageHeader
+        eyebrow="08 / ALERTS, WORKSPACES & ACCOUNT"
+        title="Alerts, Inbox & System Preferences"
+      />
 
       {feedback && <ToastBanner feedback={feedback} onDismiss={() => setFeedback(null)} />}
 
@@ -640,49 +594,24 @@ export function AlertsSettingsPage() {
                   </div>
                 </label>
 
-                <label className="flex items-center justify-between py-1">
-                  <span className="text-body-md">Follow HTTP redirects automatically</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.followRedirects}
-                    onChange={(e) => setSettings({ ...settings, followRedirects: e.target.checked })}
-                    className="rounded text-primary focus:ring-0"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between py-1">
-                  <span className="text-body-md">Save bounded response body in execution ledger</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.saveResponseBody}
-                    onChange={(e) => setSettings({ ...settings, saveResponseBody: e.target.checked })}
-                    className="rounded text-primary focus:ring-0"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between py-1">
-                  <span className="text-body-md">Email notifications enabled</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.emailNotificationsEnabled}
-                    onChange={(e) =>
-                      setSettings({ ...settings, emailNotificationsEnabled: e.target.checked })
-                    }
-                    className="rounded text-primary focus:ring-0"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between py-1">
-                  <span className="text-body-md">In-app notifications enabled</span>
-                  <input
-                    type="checkbox"
-                    checked={settings.inAppNotificationsEnabled}
-                    onChange={(e) =>
-                      setSettings({ ...settings, inAppNotificationsEnabled: e.target.checked })
-                    }
-                    className="rounded text-primary focus:ring-0"
-                  />
-                </label>
+                {(
+                  [
+                    { key: 'followRedirects', label: 'Follow HTTP redirects automatically' },
+                    { key: 'saveResponseBody', label: 'Save bounded response body in execution ledger' },
+                    { key: 'emailNotificationsEnabled', label: 'Email notifications enabled' },
+                    { key: 'inAppNotificationsEnabled', label: 'In-app notifications enabled' },
+                  ] as const
+                ).map((item) => (
+                  <label key={item.key} className="flex items-center justify-between py-1">
+                    <span className="text-body-md">{item.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={settings[item.key]}
+                      onChange={(e) => setSettings({ ...settings, [item.key]: e.target.checked })}
+                      className="rounded text-primary focus:ring-0"
+                    />
+                  </label>
+                ))}
 
                 <label className="flex flex-col gap-1">
                   <span className="font-label text-label-sm uppercase text-muted-taupe">Display Timezone</span>

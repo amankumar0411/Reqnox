@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Icon } from '../components/Icon';
+import { PageHeader } from '../components/PageHeader';
 import { ToastBanner, type FeedbackState } from '../components/ToastBanner';
 import { analyticsApi, incidentApi, monitorApi } from '../shared/api/api';
-import { ApiClientError } from '../shared/api/httpClient';
 import { useAuth } from '../shared/context/AuthContext';
 import type { DashboardOverview, UptimeAnalytics } from '../shared/types/api';
+import { getErrorMessage, runWithFeedback } from '../shared/utils/feedback';
 import {
   formatDurationSeconds,
   formatRelativeTime,
@@ -50,10 +51,7 @@ export function OverviewPage() {
       setUptime(up);
       setHoverIdx(ov.responseTimeTrend.length > 0 ? ov.responseTimeTrend.length - 1 : null);
     } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Unable to load dashboard telemetry',
-      });
+      setFeedback({ tone: 'error', message: getErrorMessage(err, 'Unable to load dashboard telemetry') });
     } finally {
       setLoading(false);
     }
@@ -99,82 +97,58 @@ export function OverviewPage() {
   const methodEntries = Object.entries(summary?.methodDistribution ?? {}).sort((a, b) => b[1] - a[1]);
   const maxMethodCount = Math.max(1, ...methodEntries.map(([, v]) => v));
 
-  const handleQuickRunMonitor = async (monitorId: string, name: string) => {
-    try {
+  const handleQuickRunMonitor = (monitorId: string, name: string) =>
+    runWithFeedback(setFeedback, 'Monitor probe failed', async () => {
       const res = await monitorApi.runNow(monitorId);
-      setFeedback({
+      loadData();
+      return {
         tone: res.success ? 'success' : 'error',
         message: `Probe "${name}" completed: ${res.statusCode ?? 'ERR'} in ${res.responseTimeMs} ms`,
-      });
-      loadData();
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Monitor probe failed',
-      });
-    }
-  };
+      };
+    });
 
-  const handleIncidentAction = async (id: string, action: 'acknowledge' | 'resolve') => {
-    try {
-      if (action === 'acknowledge') {
-        await incidentApi.acknowledge(id);
-      } else {
-        await incidentApi.resolve(id);
-      }
-      setFeedback({ tone: 'success', message: `Incident ${action}d.` });
+  const handleIncidentAction = (id: string, action: 'acknowledge' | 'resolve') =>
+    runWithFeedback(setFeedback, `Failed to ${action} incident`, async () => {
+      await (action === 'acknowledge' ? incidentApi.acknowledge(id) : incidentApi.resolve(id));
       loadData();
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : `Failed to ${action} incident`,
-      });
-    }
-  };
+      return { tone: 'success', message: `Incident ${action}d.` };
+    });
 
   return (
     <div className="flex flex-col gap-gutter-xl max-w-[1440px] mx-auto">
-      {/* Editorial Hero & Time Range Pill Switcher */}
-      <section className="flex flex-wrap items-end justify-between gap-gutter-md border-b border-outline pb-gutter-lg">
-        <div className="flex flex-col gap-gutter-xs">
-          <span className="font-mono text-mono-sm text-crimson-scarlet uppercase">01 / TELEMETRY &amp; PERFORMANCE</span>
-          <h1 className="font-display text-display-lg-mobile lg:text-display-lg text-on-surface">
-            Systems Telemetry &amp; Latency
-          </h1>
-          <p className="font-body text-body-md text-muted-taupe">
-            Real-time aggregate request health, latency percentiles, monitor fleet status, and incident stream.
-          </p>
-        </div>
+      <PageHeader
+        eyebrow="01 / TELEMETRY & PERFORMANCE"
+        title="Systems Telemetry & Latency"
+        subtitle="Real-time aggregate request health, latency percentiles, monitor fleet status, and incident stream."
+        actions={
+          <>
+            <div className="inline-flex items-center rounded-full bg-surface-container-lowest border border-outline-pill p-gutter-xs gap-gutter-xs">
+              {(['24h', '7d', '30d', 'custom'] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRange(r)}
+                  className={`rounded-full px-gutter-md py-gutter-xs font-label text-label-lg uppercase transition-colors duration-pill-invert ${
+                    range === r ? 'bg-primary text-on-primary' : 'text-muted-taupe hover:text-on-surface'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
 
-        <div className="flex flex-wrap items-center gap-gutter-sm">
-          <div className="inline-flex items-center rounded-full bg-surface-container-lowest border border-outline-pill p-gutter-xs gap-gutter-xs">
-            {(['24h', '7d', '30d', 'custom'] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setRange(r)}
-                className={`rounded-full px-gutter-md py-gutter-xs font-label text-label-lg uppercase transition-colors duration-pill-invert ${
-                  range === r
-                    ? 'bg-primary text-on-primary'
-                    : 'text-muted-taupe hover:text-on-surface'
-                }`}
-              >
-                {r}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={loadData}
-            aria-label="Refresh telemetry"
-            className="inline-flex items-center gap-gutter-xs rounded-full bg-surface-container-lowest border border-outline-pill px-gutter-md py-gutter-xs font-label text-label-lg text-on-surface hover:border-primary"
-          >
-            <Icon name="refresh" size={15} />
-            <span>Refresh</span>
-          </button>
-        </div>
-      </section>
+            <button
+              type="button"
+              onClick={loadData}
+              aria-label="Refresh telemetry"
+              className="inline-flex items-center gap-gutter-xs rounded-full bg-surface-container-lowest border border-outline-pill px-gutter-md py-gutter-xs font-label text-label-lg text-on-surface hover:border-primary"
+            >
+              <Icon name="refresh" size={15} />
+              <span>Refresh</span>
+            </button>
+          </>
+        }
+      />
 
       {range === 'custom' && (
         <div className="rounded-md bg-surface-container-lowest border border-outline p-gutter-md flex flex-wrap items-center gap-gutter-md">

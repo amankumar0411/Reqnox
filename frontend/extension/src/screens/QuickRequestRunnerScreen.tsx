@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Icon } from '../components/Icon';
+import { InlinePopoverCard } from '../components/InlinePopoverCard';
 import { JsonCodeBlock } from '../components/JsonCodeBlock';
+import { KeyValueEditor } from '../components/KeyValueEditor';
 import { useExtension } from '../shared/state/ExtensionContext';
 import { DEFAULT_REQUEST_DRAFT } from '../shared/storage/extensionStorage';
 import type {
@@ -9,8 +11,10 @@ import type {
   BodyType,
   HttpMethod,
   MonitorInterval,
+  RequestAuthConfig,
 } from '../shared/types/api';
 import {
+  computeFleetCounts,
   formatBytes,
   formatDurationMs,
   methodBadgeClass,
@@ -100,15 +104,13 @@ export const QuickRequestRunnerScreen: React.FC<QuickRequestRunnerScreenProps> =
   const enabledParamsCount = draft.parameters.filter((p) => p.enabled !== false && p.key.trim()).length;
   const activeBodyMeta = BODY_TYPES.find((b) => b.id === draft.bodyType) ?? BODY_TYPES[0];
 
-  const fleetCounts = useMemo(() => {
-    let up = 0;
-    let degraded = 0;
-    for (const m of monitors) {
-      if (m.status === 'UP') up++;
-      else if (m.status === 'DEGRADED') degraded++;
-    }
-    return { up, degraded, incidents: openIncidents.length };
-  }, [monitors, openIncidents]);
+  const fleetCounts = useMemo(
+    () => computeFleetCounts(monitors, openIncidents),
+    [monitors, openIncidents]
+  );
+
+  const patchAuth = (patch: Partial<RequestAuthConfig>) =>
+    void setDraft((p) => ({ ...p, authConfig: { ...p.authConfig, ...patch } }));
 
   const notify = (kind: 'ok' | 'err', text: string) => {
     setFeedback({ kind, text });
@@ -561,13 +563,7 @@ export const QuickRequestRunnerScreen: React.FC<QuickRequestRunnerScreenProps> =
 
         {/* Inline cURL Popover */}
         {showCurlPopover && (
-          <div className="p-2.5 rounded-md bg-surface-container-low border border-apricot-conduit flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="font-label text-label-sm text-on-surface">Import cURL Safely</span>
-              <button type="button" onClick={() => setShowCurlPopover(false)} className="text-muted-taupe">
-                <Icon name="close" className="w-3.5 h-3.5" />
-              </button>
-            </div>
+          <InlinePopoverCard title="Import cURL Safely" onClose={() => setShowCurlPopover(false)}>
             <textarea
               rows={3}
               value={curlText}
@@ -583,20 +579,15 @@ export const QuickRequestRunnerScreen: React.FC<QuickRequestRunnerScreenProps> =
             >
               {curlBusy ? 'Parsing...' : 'Parse & Load'}
             </button>
-          </div>
+          </InlinePopoverCard>
         )}
 
         {/* Inline Save Popover */}
         {showSavePopover && (
-          <div className="p-2.5 rounded-md bg-surface-container-low border border-apricot-conduit flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="font-label text-label-sm text-on-surface">
-                {draft.savedRequestId ? 'Update or Save Copy' : 'Save to Collection'}
-              </span>
-              <button type="button" onClick={() => setShowSavePopover(false)} className="text-muted-taupe">
-                <Icon name="close" className="w-3.5 h-3.5" />
-              </button>
-            </div>
+          <InlinePopoverCard
+            title={draft.savedRequestId ? 'Update or Save Copy' : 'Save to Collection'}
+            onClose={() => setShowSavePopover(false)}
+          >
             <input
               type="text"
               value={saveName}
@@ -639,18 +630,12 @@ export const QuickRequestRunnerScreen: React.FC<QuickRequestRunnerScreenProps> =
                 {saveBusy ? 'Saving...' : draft.savedRequestId && !saveAsNew ? 'Update' : 'Save'}
               </button>
             </div>
-          </div>
+          </InlinePopoverCard>
         )}
 
         {/* Inline Create Monitor Popover */}
         {showMonitorPopover && (
-          <div className="p-2.5 rounded-md bg-surface-container-low border border-apricot-conduit flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="font-label text-label-sm text-on-surface">Schedule Cloud Monitor</span>
-              <button type="button" onClick={() => setShowMonitorPopover(false)} className="text-muted-taupe">
-                <Icon name="close" className="w-3.5 h-3.5" />
-              </button>
-            </div>
+          <InlinePopoverCard title="Schedule Cloud Monitor" onClose={() => setShowMonitorPopover(false)}>
             <input
               type="text"
               value={monitorName}
@@ -693,7 +678,7 @@ export const QuickRequestRunnerScreen: React.FC<QuickRequestRunnerScreenProps> =
             >
               {monitorBusy ? 'Scheduling...' : 'Create Monitor'}
             </button>
-          </div>
+          </InlinePopoverCard>
         )}
 
         {/* Segmented Composer Tabs */}
@@ -727,149 +712,24 @@ export const QuickRequestRunnerScreen: React.FC<QuickRequestRunnerScreenProps> =
 
         {/* Params Panel */}
         {reqTab === 'params' && (
-          <div className="flex flex-col gap-1.5">
-            {draft.parameters.length > 0 && (
-              <div className="border border-outline rounded divide-y divide-outline overflow-hidden">
-                {draft.parameters.map((param, idx) => (
-                  <div key={idx} className="flex items-center gap-2 px-2.5 py-1.5 bg-surface-container-lowest">
-                    <input
-                      type="checkbox"
-                      checked={param.enabled !== false}
-                      onChange={(e) => {
-                        const next = [...draft.parameters];
-                        next[idx] = { ...next[idx], enabled: e.target.checked };
-                        void setDraft((p) => ({ ...p, parameters: next }));
-                      }}
-                      className="w-3.5 h-3.5 rounded-xs border-outline-pill text-primary focus:ring-0"
-                    />
-                    <input
-                      type="text"
-                      value={param.key}
-                      placeholder="key"
-                      onChange={(e) => {
-                        const next = [...draft.parameters];
-                        next[idx] = { ...next[idx], key: e.target.value };
-                        void setDraft((p) => ({ ...p, parameters: next }));
-                      }}
-                      className="w-24 bg-transparent border-0 p-0 font-mono text-mono-sm text-muted-taupe focus:ring-0"
-                    />
-                    <span className="text-outline">|</span>
-                    <input
-                      type="text"
-                      value={param.value}
-                      placeholder="value"
-                      onChange={(e) => {
-                        const next = [...draft.parameters];
-                        next[idx] = { ...next[idx], value: e.target.value };
-                        void setDraft((p) => ({ ...p, parameters: next }));
-                      }}
-                      className="flex-1 min-w-0 bg-transparent border-0 p-0 font-mono text-mono-sm text-on-surface focus:ring-0"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void setDraft((p) => ({
-                          ...p,
-                          parameters: p.parameters.filter((_, i) => i !== idx),
-                        }))
-                      }
-                      className="text-muted-taupe hover:text-crimson-scarlet"
-                    >
-                      <Icon name="close" className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            <div className="flex items-center justify-between pt-0.5">
-              <button
-                type="button"
-                onClick={() =>
-                  void setDraft((p) => ({
-                    ...p,
-                    parameters: [...p.parameters, { key: '', value: '', enabled: true }],
-                  }))
-                }
-                className="font-label text-label-sm text-crimson-scarlet hover:underline"
-              >
-                + Add Row
-              </button>
-              <span className="font-mono text-eyebrow-mono text-muted-taupe tabular-nums">
-                {enabledParamsCount} ACTIVE
-              </span>
-            </div>
-          </div>
+          <KeyValueEditor
+            rows={draft.parameters}
+            onChange={(next) => void setDraft((p) => ({ ...p, parameters: next }))}
+            keyPlaceholder="key"
+            valuePlaceholder="value"
+            activeCount={enabledParamsCount}
+          />
         )}
 
         {/* Headers Panel */}
         {reqTab === 'headers' && (
-          <div className="flex flex-col gap-1.5">
-            {draft.headers.length > 0 && (
-              <div className="border border-outline rounded divide-y divide-outline overflow-hidden">
-                {draft.headers.map((header, idx) => (
-                  <div key={idx} className="flex items-center gap-2 px-2.5 py-1.5 bg-surface-container-lowest">
-                    <input
-                      type="checkbox"
-                      checked={header.enabled !== false}
-                      onChange={(e) => {
-                        const next = [...draft.headers];
-                        next[idx] = { ...next[idx], enabled: e.target.checked };
-                        void setDraft((p) => ({ ...p, headers: next }));
-                      }}
-                      className="w-3.5 h-3.5 rounded-xs border-outline-pill text-primary focus:ring-0"
-                    />
-                    <input
-                      type="text"
-                      value={header.key}
-                      placeholder="Header"
-                      onChange={(e) => {
-                        const next = [...draft.headers];
-                        next[idx] = { ...next[idx], key: e.target.value };
-                        void setDraft((p) => ({ ...p, headers: next }));
-                      }}
-                      className="w-24 bg-transparent border-0 p-0 font-mono text-mono-sm text-muted-taupe focus:ring-0"
-                    />
-                    <span className="text-outline">|</span>
-                    <input
-                      type="text"
-                      value={header.value}
-                      placeholder="Value"
-                      onChange={(e) => {
-                        const next = [...draft.headers];
-                        next[idx] = { ...next[idx], value: e.target.value };
-                        void setDraft((p) => ({ ...p, headers: next }));
-                      }}
-                      className="flex-1 min-w-0 bg-transparent border-0 p-0 font-mono text-mono-sm text-on-surface focus:ring-0"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void setDraft((p) => ({
-                          ...p,
-                          headers: p.headers.filter((_, i) => i !== idx),
-                        }))
-                      }
-                      className="text-muted-taupe hover:text-crimson-scarlet"
-                    >
-                      <Icon name="close" className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                void setDraft((p) => ({
-                  ...p,
-                  headers: [...p.headers, { key: '', value: '', enabled: true }],
-                }))
-              }
-              className="self-start font-label text-label-sm text-crimson-scarlet hover:underline"
-            >
-              + Add Header
-            </button>
-          </div>
+          <KeyValueEditor
+            rows={draft.headers}
+            onChange={(next) => void setDraft((p) => ({ ...p, headers: next }))}
+            keyPlaceholder="Header"
+            valuePlaceholder="Value"
+            activeCount={enabledHeadersCount}
+          />
         )}
 
         {/* Body Panel */}
@@ -927,12 +787,7 @@ export const QuickRequestRunnerScreen: React.FC<QuickRequestRunnerScreenProps> =
               <input
                 type="text"
                 value={draft.authConfig.token ?? ''}
-                onChange={(e) =>
-                  void setDraft((p) => ({
-                    ...p,
-                    authConfig: { ...p.authConfig, token: e.target.value },
-                  }))
-                }
+                onChange={(e) => patchAuth({ token: e.target.value })}
                 placeholder="{{api_bearer}}"
                 className="w-full rounded-sm bg-surface-container-low border border-outline px-2.5 py-1.5 font-mono text-mono-sm"
               />
@@ -943,24 +798,14 @@ export const QuickRequestRunnerScreen: React.FC<QuickRequestRunnerScreenProps> =
                 <input
                   type="text"
                   value={draft.authConfig.username ?? ''}
-                  onChange={(e) =>
-                    void setDraft((p) => ({
-                      ...p,
-                      authConfig: { ...p.authConfig, username: e.target.value },
-                    }))
-                  }
+                  onChange={(e) => patchAuth({ username: e.target.value })}
                   placeholder="Username"
                   className="rounded-sm bg-surface-container-low border border-outline px-2.5 py-1.5 font-mono text-mono-sm"
                 />
                 <input
                   type="password"
                   value={draft.authConfig.password ?? ''}
-                  onChange={(e) =>
-                    void setDraft((p) => ({
-                      ...p,
-                      authConfig: { ...p.authConfig, password: e.target.value },
-                    }))
-                  }
+                  onChange={(e) => patchAuth({ password: e.target.value })}
                   placeholder="Password"
                   className="rounded-sm bg-surface-container-low border border-outline px-2.5 py-1.5 font-mono text-mono-sm"
                 />
@@ -972,24 +817,14 @@ export const QuickRequestRunnerScreen: React.FC<QuickRequestRunnerScreenProps> =
                 <input
                   type="text"
                   value={draft.authConfig.keyName ?? ''}
-                  onChange={(e) =>
-                    void setDraft((p) => ({
-                      ...p,
-                      authConfig: { ...p.authConfig, keyName: e.target.value },
-                    }))
-                  }
+                  onChange={(e) => patchAuth({ keyName: e.target.value })}
                   placeholder="X-API-Key"
                   className="rounded-sm bg-surface-container-low border border-outline px-2.5 py-1.5 font-mono text-mono-sm"
                 />
                 <input
                   type="text"
                   value={draft.authConfig.keyValue ?? ''}
-                  onChange={(e) =>
-                    void setDraft((p) => ({
-                      ...p,
-                      authConfig: { ...p.authConfig, keyValue: e.target.value },
-                    }))
-                  }
+                  onChange={(e) => patchAuth({ keyValue: e.target.value })}
                   placeholder="{{api_key}}"
                   className="rounded-sm bg-surface-container-low border border-outline px-2.5 py-1.5 font-mono text-mono-sm"
                 />
@@ -1001,24 +836,14 @@ export const QuickRequestRunnerScreen: React.FC<QuickRequestRunnerScreenProps> =
                 <input
                   type="text"
                   value={draft.authConfig.headerName ?? ''}
-                  onChange={(e) =>
-                    void setDraft((p) => ({
-                      ...p,
-                      authConfig: { ...p.authConfig, headerName: e.target.value },
-                    }))
-                  }
+                  onChange={(e) => patchAuth({ headerName: e.target.value })}
                   placeholder="Header Name"
                   className="rounded-sm bg-surface-container-low border border-outline px-2.5 py-1.5 font-mono text-mono-sm"
                 />
                 <input
                   type="text"
                   value={draft.authConfig.headerValue ?? ''}
-                  onChange={(e) =>
-                    void setDraft((p) => ({
-                      ...p,
-                      authConfig: { ...p.authConfig, headerValue: e.target.value },
-                    }))
-                  }
+                  onChange={(e) => patchAuth({ headerValue: e.target.value })}
                   placeholder="Header Value"
                   className="rounded-sm bg-surface-container-low border border-outline px-2.5 py-1.5 font-mono text-mono-sm"
                 />

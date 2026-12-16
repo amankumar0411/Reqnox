@@ -88,6 +88,13 @@ public class WorkspaceService {
             .orElseThrow(() -> new ResourceNotFoundException("Workspace not found"));
     }
 
+    @Transactional(readOnly = true)
+    public void verifyOptionalOwnedWorkspace(UUID workspaceId, UUID userId) {
+        if (workspaceId != null) {
+            requireOwnedWorkspace(workspaceId, userId);
+        }
+    }
+
     @Transactional
     public Workspace resolveWorkspaceOrPersonal(UUID workspaceId, UUID userId) {
         if (workspaceId != null) {

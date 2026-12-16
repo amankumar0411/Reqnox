@@ -4,6 +4,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.reqnox.execution.dto.AssertionResultDto;
 import com.reqnox.request.dto.AssertionDto;
 import com.reqnox.request.entity.AssertionType;
+import com.reqnox.util.AppUtils;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -110,14 +111,6 @@ public class AssertionEvaluator {
     }
 
     private String findHeaderIgnoreCase(Map<String, String> headers, String target) {
-        if (headers == null || target == null) {
-            return null;
-        }
-        for (Map.Entry<String, String> entry : headers.entrySet()) {
-            if (entry.getKey().equalsIgnoreCase(target.trim())) {
-                return entry.getValue();
-            }
-        }
-        return null;
+        return AppUtils.findHeaderIgnoreCase(headers, target);
     }
 }

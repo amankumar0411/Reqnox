@@ -1,8 +1,14 @@
 import type {
+  ApiRequestResponse,
   AssertionItem,
   AssertionResult,
   EnvironmentResponse,
   HttpMethod,
+  IncidentResponse,
+  MonitorResponse,
+  RequestDraft,
+  SaveApiRequestDto,
+  SidePanelTab,
 } from '../types/api';
 
 const PRIVATE_IPV4_REGEX =
@@ -299,33 +305,108 @@ export function methodShortLabel(method: HttpMethod): string {
   return method === 'DELETE' ? 'DEL' : method;
 }
 
+const METHOD_BADGE_MAP: Record<HttpMethod, string> = {
+  GET: 'bg-status-up-bg text-on-status-up-bg',
+  HEAD: 'bg-status-up-bg text-on-status-up-bg',
+  POST: 'bg-apricot-tint text-on-apricot-tint',
+  PUT: 'bg-status-degraded-bg text-on-status-degraded-bg',
+  PATCH: 'bg-status-degraded-bg text-on-status-degraded-bg',
+  DELETE: 'bg-crimson-tint text-on-crimson-tint',
+  OPTIONS: 'bg-surface-container-low border border-outline text-muted-taupe',
+};
+
 export function methodBadgeClass(method: HttpMethod): string {
-  switch (method) {
-    case 'GET':
-    case 'HEAD':
-      return 'bg-status-up-bg text-on-status-up-bg';
-    case 'POST':
-      return 'bg-apricot-tint text-on-apricot-tint';
-    case 'PUT':
-    case 'PATCH':
-      return 'bg-status-degraded-bg text-on-status-degraded-bg';
-    case 'DELETE':
-      return 'bg-crimson-tint text-on-crimson-tint';
-    case 'OPTIONS':
-      return 'bg-surface-container-low border border-outline text-muted-taupe';
-  }
+  return METHOD_BADGE_MAP[method];
 }
 
 export function statusBadgeClass(statusCode: number | null | undefined): string {
   if (!statusCode) return 'bg-crimson-tint text-on-crimson-tint';
-  if (statusCode >= 200 && statusCode < 300) {
-    return 'bg-status-up-bg text-on-status-up-bg';
-  }
-  if (statusCode >= 300 && statusCode < 400) {
-    return 'bg-blue-50 text-status-redirect';
-  }
-  if (statusCode >= 400 && statusCode < 500) {
-    return 'bg-status-degraded-bg text-on-status-degraded-bg';
-  }
+  if (statusCode >= 200 && statusCode < 300) return 'bg-status-up-bg text-on-status-up-bg';
+  if (statusCode >= 300 && statusCode < 400) return 'bg-blue-50 text-status-redirect';
+  if (statusCode >= 400 && statusCode < 500) return 'bg-status-degraded-bg text-on-status-degraded-bg';
   return 'bg-crimson-tint text-on-crimson-tint';
+}
+
+export function computeFleetCounts(
+  monitors: MonitorResponse[],
+  openIncidents: IncidentResponse[]
+): { up: number; degraded: number; incidents: number } {
+  let up = 0;
+  let degraded = 0;
+  for (const m of monitors) {
+    if (m.status === 'UP') up++;
+    else if (m.status === 'DEGRADED') degraded++;
+  }
+  return { up, degraded, incidents: openIncidents.length };
+}
+
+export function toRequestDraft(
+  source: Partial<ApiRequestResponse> & Pick<SaveApiRequestDto, 'method' | 'url'>,
+  savedRequestId: string | null = null
+): RequestDraft {
+  return {
+    savedRequestId,
+    collectionId: source.collectionId ?? null,
+    folderId: source.folderId ?? null,
+    name: source.name || 'Imported cURL Request',
+    method: source.method,
+    url: source.url,
+    bodyType: source.bodyType ?? 'NONE',
+    rawBody: source.rawBody ?? '',
+    authType: source.authType ?? 'NONE',
+    authConfig: source.authConfig ?? {},
+    headers: source.headers ?? [],
+    parameters: source.parameters ?? [],
+    assertions: source.assertions ?? [],
+    timeoutMs: source.timeoutMs || 10000,
+    followRedirects: source.followRedirects ?? true,
+  };
+}
+
+export function draftToSavePayload(
+  draft: RequestDraft,
+  workspaceId: string | undefined,
+  overrides: Pick<SaveApiRequestDto, 'name' | 'collectionId' | 'folderId'>
+): SaveApiRequestDto {
+  return {
+    workspaceId,
+    collectionId: overrides.collectionId ?? null,
+    folderId: overrides.folderId ?? null,
+    name: overrides.name,
+    method: draft.method,
+    url: draft.url,
+    bodyType: draft.bodyType,
+    rawBody: draft.rawBody,
+    authType: draft.authType,
+    authConfig: draft.authType !== 'NONE' ? draft.authConfig : undefined,
+    timeoutMs: draft.timeoutMs,
+    followRedirects: draft.followRedirects,
+    headers: draft.headers.filter((h) => h.key.trim()),
+    parameters: draft.parameters.filter((p) => p.key.trim()),
+    assertions: draft.assertions,
+  };
+}
+
+export function navigateExtensionTab(
+  tab: SidePanelTab,
+  compact: boolean,
+  openSidePanel: (tab?: SidePanelTab, fallbackSwitchInPopup?: boolean) => Promise<boolean>,
+  onNavigateTab: ((tab: SidePanelTab) => void) | undefined,
+  setActiveTab: (tab: SidePanelTab) => Promise<void>
+): void {
+  if (compact) {
+    void openSidePanel(tab, true).then((opened) => {
+      if (!opened) {
+        onNavigateTab?.(tab);
+      } else {
+        window.close();
+      }
+    });
+    return;
+  }
+  if (onNavigateTab) {
+    onNavigateTab(tab);
+    return;
+  }
+  void setActiveTab(tab);
 }

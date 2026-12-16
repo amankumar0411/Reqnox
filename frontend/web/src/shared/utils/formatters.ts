@@ -53,82 +53,58 @@ export function formatRelativeTime(iso?: string | null): string {
   return diffSec >= 0 ? `${days}d ago` : `in ${days}d`;
 }
 
+const METHOD_BADGE_MAP: Record<string, string> = {
+  GET: 'bg-status-up-tint text-status-up border-status-up/25',
+  POST: 'bg-apricot-tint text-on-apricot-conduit border-apricot-conduit/50',
+  PUT: 'bg-status-degraded-tint text-status-degraded border-status-degraded/25',
+  PATCH: 'bg-status-degraded-tint text-status-degraded border-status-degraded/25',
+  DELETE: 'bg-crimson-tint text-crimson-scarlet border-crimson-scarlet/25',
+};
+
 export function methodBadgeStyle(method: HttpMethod | string): string {
-  switch (method.toUpperCase()) {
-    case 'GET':
-      return 'bg-status-up-tint text-status-up border-status-up/25';
-    case 'POST':
-      return 'bg-apricot-tint text-on-apricot-conduit border-apricot-conduit/50';
-    case 'PUT':
-    case 'PATCH':
-      return 'bg-status-degraded-tint text-status-degraded border-status-degraded/25';
-    case 'DELETE':
-      return 'bg-crimson-tint text-crimson-scarlet border-crimson-scarlet/25';
-    default:
-      return 'bg-surface-container-low text-muted-taupe border-outline';
-  }
+  return METHOD_BADGE_MAP[method.toUpperCase()] ?? 'bg-surface-container-low text-muted-taupe border-outline';
 }
+
+const MONITOR_STATUS_BADGE_MAP: Record<string, { label: string; pillClass: string; dotClass: string }> = {
+  UP: { label: 'UP', pillClass: 'bg-status-up-tint text-status-up', dotClass: 'bg-status-up' },
+  DEGRADED: { label: 'DEGRADED', pillClass: 'bg-status-degraded-tint text-status-degraded', dotClass: 'bg-status-degraded' },
+  DOWN: { label: 'DOWN', pillClass: 'bg-status-down-tint text-status-down', dotClass: 'bg-status-down' },
+  PAUSED: { label: 'PAUSED', pillClass: 'bg-status-paused-tint text-status-paused', dotClass: 'bg-status-paused' },
+};
 
 export function monitorStatusBadge(status: MonitorStatus): {
   label: string;
   pillClass: string;
   dotClass: string;
 } {
-  switch (status) {
-    case 'UP':
-      return {
-        label: 'UP',
-        pillClass: 'bg-status-up-tint text-status-up',
-        dotClass: 'bg-status-up',
-      };
-    case 'DEGRADED':
-      return {
-        label: 'DEGRADED',
-        pillClass: 'bg-status-degraded-tint text-status-degraded',
-        dotClass: 'bg-status-degraded',
-      };
-    case 'DOWN':
-      return {
-        label: 'DOWN',
-        pillClass: 'bg-status-down-tint text-status-down',
-        dotClass: 'bg-status-down',
-      };
-    case 'PAUSED':
-      return {
-        label: 'PAUSED',
-        pillClass: 'bg-status-paused-tint text-status-paused',
-        dotClass: 'bg-status-paused',
-      };
-    default:
-      return {
-        label: 'UNKNOWN',
-        pillClass: 'bg-surface-container-low text-muted-taupe',
-        dotClass: 'bg-muted-taupe',
-      };
-  }
+  return (
+    MONITOR_STATUS_BADGE_MAP[status] ?? {
+      label: 'UNKNOWN',
+      pillClass: 'bg-surface-container-low text-muted-taupe',
+      dotClass: 'bg-muted-taupe',
+    }
+  );
 }
+
+const INCIDENT_STATUS_BADGE_MAP: Record<IncidentStatus, string> = {
+  OPEN: 'bg-crimson-tint text-crimson-scarlet border-crimson-scarlet/30',
+  ACKNOWLEDGED: 'bg-status-degraded-tint text-status-degraded border-status-degraded/30',
+  RESOLVED: 'bg-status-up-tint text-status-up border-status-up/30',
+};
 
 export function incidentStatusBadge(status: IncidentStatus): string {
-  switch (status) {
-    case 'OPEN':
-      return 'bg-crimson-tint text-crimson-scarlet border-crimson-scarlet/30';
-    case 'ACKNOWLEDGED':
-      return 'bg-status-degraded-tint text-status-degraded border-status-degraded/30';
-    case 'RESOLVED':
-      return 'bg-status-up-tint text-status-up border-status-up/30';
-  }
+  return INCIDENT_STATUS_BADGE_MAP[status];
 }
 
+const SEVERITY_BADGE_MAP: Record<IncidentSeverity, string> = {
+  CRITICAL: 'bg-crimson-scarlet text-on-crimson-scarlet',
+  HIGH: 'bg-crimson-scarlet text-on-crimson-scarlet',
+  MEDIUM: 'bg-status-degraded-tint text-status-degraded',
+  LOW: 'bg-surface-container-low text-muted-taupe',
+};
+
 export function severityBadge(severity: IncidentSeverity): string {
-  switch (severity) {
-    case 'CRITICAL':
-    case 'HIGH':
-      return 'bg-crimson-scarlet text-on-crimson-scarlet';
-    case 'MEDIUM':
-      return 'bg-status-degraded-tint text-status-degraded';
-    case 'LOW':
-      return 'bg-surface-container-low text-muted-taupe';
-  }
+  return SEVERITY_BADGE_MAP[severity];
 }
 
 export function httpStatusBadgeClass(statusCode: number | null): string {
@@ -137,6 +113,25 @@ export function httpStatusBadgeClass(statusCode: number | null): string {
   if (statusCode >= 300 && statusCode < 400) return 'bg-blue-50 text-status-redirect';
   if (statusCode >= 400 && statusCode < 500) return 'bg-status-degraded-tint text-status-degraded';
   return 'bg-crimson-tint text-crimson-scarlet';
+}
+
+export function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function downloadBlob(content: string | Blob, filename: string, mimeType: string): void {
+  const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
+  const href = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(href);
 }
 
 export function splitInterpolatedTokens(value: string): { text: string; isVar: boolean }[] {

@@ -151,9 +151,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [user, activeWorkspaceId, activeEnvironmentId, setActiveEnvironmentId]);
 
-  const login = useCallback(
-    async (email: string, password: string) => {
-      const auth = await authApi.login({ email, password });
+  const applyAuthSession = useCallback(
+    async (auth: AuthResponse) => {
       httpClient.setAccessToken(auth.accessToken);
       setUser(auth.user);
       await refreshWorkspaceContext();
@@ -162,15 +161,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [refreshWorkspaceContext],
   );
 
+  const login = useCallback(
+    (email: string, password: string) =>
+      authApi.login({ email, password }).then(applyAuthSession),
+    [applyAuthSession],
+  );
+
   const register = useCallback(
-    async (fullName: string, email: string, password: string) => {
-      const auth = await authApi.register({ fullName, email, password });
-      httpClient.setAccessToken(auth.accessToken);
-      setUser(auth.user);
-      await refreshWorkspaceContext();
-      return auth;
-    },
-    [refreshWorkspaceContext],
+    (fullName: string, email: string, password: string) =>
+      authApi.register({ fullName, email, password }).then(applyAuthSession),
+    [applyAuthSession],
   );
 
   const clearSession = useCallback(() => {
@@ -181,21 +181,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUnreadNotifications(0);
   }, []);
 
-  const logout = useCallback(async () => {
-    try {
-      await authApi.logout();
-    } finally {
-      clearSession();
-    }
-  }, [clearSession]);
+  const performLogout = useCallback(
+    async (request: () => Promise<void>) => {
+      try {
+        await request();
+      } finally {
+        clearSession();
+      }
+    },
+    [clearSession],
+  );
 
-  const logoutAll = useCallback(async () => {
-    try {
-      await authApi.logoutAll();
-    } finally {
-      clearSession();
-    }
-  }, [clearSession]);
+  const logout = useCallback(() => performLogout(authApi.logout), [performLogout]);
+  const logoutAll = useCallback(() => performLogout(authApi.logoutAll), [performLogout]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

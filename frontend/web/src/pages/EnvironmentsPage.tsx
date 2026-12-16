@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '../components/Icon';
+import { ModalDialog } from '../components/ModalDialog';
 import { ToastBanner, type FeedbackState } from '../components/ToastBanner';
 import { environmentApi } from '../shared/api/api';
-import { ApiClientError } from '../shared/api/httpClient';
 import { useAuth } from '../shared/context/AuthContext';
 import type { Environment, EnvironmentType, EnvironmentVariable } from '../shared/types/api';
+import { getErrorMessage, runWithFeedback } from '../shared/utils/feedback';
 
 const ENV_TYPES: EnvironmentType[] = ['DEVELOPMENT', 'STAGING', 'PRODUCTION', 'CUSTOM'];
 
@@ -45,10 +46,7 @@ export function EnvironmentsPage() {
         return list[0]?.id ?? null;
       });
     } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Unable to load environments',
-      });
+      setFeedback({ tone: 'error', message: getErrorMessage(err, 'Unable to load environments') });
     } finally {
       setLoading(false);
     }
@@ -63,7 +61,7 @@ export function EnvironmentsPage() {
   const handleCreateEnv = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newEnvName.trim()) return;
-    try {
+    await runWithFeedback(setFeedback, 'Failed to create environment', async () => {
       const created = await environmentApi.create({
         workspaceId: activeWorkspaceId,
         name: newEnvName.trim(),
@@ -77,48 +75,31 @@ export function EnvironmentsPage() {
       setActiveEnvironmentId(created.id);
       await loadEnvs();
       await refreshWorkspaceContext(activeWorkspaceId);
-      setFeedback({ tone: 'success', message: `Environment "${created.name}" created.` });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Failed to create environment',
-      });
-    }
+      return { tone: 'success', message: `Environment "${created.name}" created.` };
+    });
   };
 
-  const handleDuplicateEnv = async (id: string) => {
-    try {
+  const handleDuplicateEnv = (id: string) =>
+    runWithFeedback(setFeedback, 'Failed to duplicate environment', async () => {
       const dup = await environmentApi.duplicate(id);
       setSelectedId(dup.id);
       await loadEnvs();
       await refreshWorkspaceContext(activeWorkspaceId);
-      setFeedback({ tone: 'success', message: `Duplicated as "${dup.name}" including encrypted secrets.` });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Failed to duplicate environment',
-      });
-    }
-  };
+      return { tone: 'success', message: `Duplicated as "${dup.name}" including encrypted secrets.` };
+    });
 
-  const handleDeleteEnv = async (id: string, name: string) => {
-    try {
+  const handleDeleteEnv = (id: string, name: string) =>
+    runWithFeedback(setFeedback, 'Failed to delete environment', async () => {
       await environmentApi.delete(id);
       await loadEnvs();
       await refreshWorkspaceContext(activeWorkspaceId);
-      setFeedback({ tone: 'info', message: `Deleted environment "${name}".` });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Failed to delete environment',
-      });
-    }
-  };
+      return { tone: 'info', message: `Deleted environment "${name}".` };
+    });
 
   const handleAddVariable = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedEnv || !newVarKey.trim()) return;
-    try {
+    await runWithFeedback(setFeedback, 'Unable to add variable', async () => {
       await environmentApi.addVariable(selectedEnv.id, {
         key: newVarKey.trim(),
         value: newVarValue,
@@ -129,28 +110,16 @@ export function EnvironmentsPage() {
       setNewVarValue('');
       setNewVarSecret(false);
       await loadEnvs();
-      setFeedback({ tone: 'success', message: `Added variable {{${newVarKey.trim()}}}.` });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Unable to add variable',
-      });
-    }
+      return { tone: 'success', message: `Added variable {{${newVarKey.trim()}}}.` };
+    });
   };
 
-  const handleToggleVarEnabled = async (variable: EnvironmentVariable) => {
+  const handleToggleVarEnabled = (variable: EnvironmentVariable) => {
     if (!selectedEnv) return;
-    try {
-      await environmentApi.updateVariable(selectedEnv.id, variable.id, {
-        enabled: !variable.enabled,
-      });
+    void runWithFeedback(setFeedback, 'Failed to update variable state', async () => {
+      await environmentApi.updateVariable(selectedEnv.id, variable.id, { enabled: !variable.enabled });
       await loadEnvs();
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Failed to update variable state',
-      });
-    }
+    });
   };
 
   const startEditVar = (v: EnvironmentVariable) => {
@@ -160,9 +129,9 @@ export function EnvironmentsPage() {
     setEditSecret(v.secret);
   };
 
-  const saveEditVar = async (variableId: string) => {
+  const saveEditVar = (variableId: string) => {
     if (!selectedEnv) return;
-    try {
+    void runWithFeedback(setFeedback, 'Failed to save variable', async () => {
       await environmentApi.updateVariable(selectedEnv.id, variableId, {
         key: editKey.trim() || undefined,
         value: editValue !== '' ? editValue : undefined,
@@ -170,13 +139,8 @@ export function EnvironmentsPage() {
       });
       setEditingVarId(null);
       await loadEnvs();
-      setFeedback({ tone: 'success', message: 'Variable updated.' });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Failed to save variable',
-      });
-    }
+      return { tone: 'success', message: 'Variable updated.' };
+    });
   };
 
   const interpolatedPreview = useMemo(() => {
@@ -507,53 +471,39 @@ export function EnvironmentsPage() {
 
       {/* Create Environment Modal */}
       {showCreateModal && (
-        <div
-          className="fixed inset-0 z-50 bg-on-surface/35 backdrop-blur-xs flex items-center justify-center p-gutter-md"
-          onClick={() => setShowCreateModal(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-lg bg-surface-container-lowest border border-outline p-gutter-lg shadow-xl flex flex-col gap-gutter-md"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-outline pb-gutter-sm">
-              <h3 className="font-headline text-headline-md">Create Environment</h3>
-              <button type="button" onClick={() => setShowCreateModal(false)}>
-                <Icon name="close" size={18} />
-              </button>
-            </div>
-            <form onSubmit={handleCreateEnv} className="flex flex-col gap-gutter-md">
-              <input
-                type="text"
-                required
-                value={newEnvName}
-                onChange={(e) => setNewEnvName(e.target.value)}
-                placeholder="Environment name (e.g. Production EU)"
-                className="rounded-sm border border-outline bg-surface-container-low px-gutter-md py-gutter-sm text-body-md"
-              />
-              <select
-                value={newEnvType}
-                onChange={(e) => setNewEnvType(e.target.value as EnvironmentType)}
-                className="rounded-sm border border-outline bg-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-sm"
-              >
-                {ENV_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                value={newEnvDesc}
-                onChange={(e) => setNewEnvDesc(e.target.value)}
-                placeholder="Optional description"
-                className="rounded-sm border border-outline bg-surface-container-low px-gutter-md py-gutter-sm text-body-md"
-              />
-              <button type="submit" className="rounded-full bg-primary text-on-primary py-gutter-sm font-label text-label-lg">
-                Create Environment
-              </button>
-            </form>
-          </div>
-        </div>
+        <ModalDialog title="Create Environment" maxWidthClass="max-w-md" onClose={() => setShowCreateModal(false)}>
+          <form onSubmit={handleCreateEnv} className="flex flex-col gap-gutter-md">
+            <input
+              type="text"
+              required
+              value={newEnvName}
+              onChange={(e) => setNewEnvName(e.target.value)}
+              placeholder="Environment name (e.g. Production EU)"
+              className="rounded-sm border border-outline bg-surface-container-low px-gutter-md py-gutter-sm text-body-md"
+            />
+            <select
+              value={newEnvType}
+              onChange={(e) => setNewEnvType(e.target.value as EnvironmentType)}
+              className="rounded-sm border border-outline bg-surface-container-low px-gutter-md py-gutter-sm font-mono text-mono-sm"
+            >
+              {ENV_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+            <input
+              type="text"
+              value={newEnvDesc}
+              onChange={(e) => setNewEnvDesc(e.target.value)}
+              placeholder="Optional description"
+              className="rounded-sm border border-outline bg-surface-container-low px-gutter-md py-gutter-sm text-body-md"
+            />
+            <button type="submit" className="rounded-full bg-primary text-on-primary py-gutter-sm font-label text-label-lg">
+              Create Environment
+            </button>
+          </form>
+        </ModalDialog>
       )}
     </div>
   );

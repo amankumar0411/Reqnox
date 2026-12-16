@@ -15,6 +15,7 @@ import com.reqnox.exception.DuplicateResourceException;
 import com.reqnox.exception.ResourceNotFoundException;
 import com.reqnox.user.entity.User;
 import com.reqnox.user.service.UserService;
+import com.reqnox.util.AppUtils;
 import com.reqnox.util.CryptoService;
 import com.reqnox.workspace.entity.Workspace;
 import com.reqnox.workspace.service.WorkspaceService;
@@ -87,12 +88,8 @@ public class EnvironmentService {
     @Transactional
     public EnvironmentResponse updateEnvironment(UUID environmentId, UUID userId, UpdateEnvironmentRequest request) {
         Environment environment = requireOwnedEnvironment(environmentId, userId);
-        if (request.name() != null && !request.name().isBlank()) {
-            environment.setName(request.name().trim());
-        }
-        if (request.envType() != null) {
-            environment.setEnvType(request.envType());
-        }
+        AppUtils.applyIfNotBlank(request.name(), environment::setName);
+        AppUtils.applyIfNotNull(request.envType(), environment::setEnvType);
         if (request.description() != null) {
             environment.setDescription(request.description().trim());
         }
@@ -117,17 +114,13 @@ public class EnvironmentService {
             .build();
 
         for (EnvironmentVariable srcVar : source.getVariables()) {
-            String rawVal = srcVar.isSecret()
-                ? cryptoService.decrypt(srcVar.getEncryptedValue())
-                : srcVar.getVarValue();
+            String rawVal = readRawValue(srcVar);
             EnvironmentVariable copiedVar = EnvironmentVariable.builder()
                 .environment(copy)
                 .varKey(srcVar.getVarKey())
-                .secret(srcVar.isSecret())
                 .enabled(srcVar.isEnabled())
-                .varValue(srcVar.isSecret() ? null : rawVal)
-                .encryptedValue(srcVar.isSecret() ? cryptoService.encrypt(rawVal) : null)
                 .build();
+            applyValue(copiedVar, rawVal, srcVar.isSecret());
             copy.getVariables().add(copiedVar);
         }
 
@@ -137,10 +130,7 @@ public class EnvironmentService {
     @Transactional
     public EnvironmentVariableResponse addVariable(UUID environmentId, UUID userId, VariableInputRequest request) {
         Environment environment = requireOwnedEnvironment(environmentId, userId);
-        String key = request.key().trim();
-        if (variableRepository.existsByEnvironmentIdAndVarKey(environmentId, key)) {
-            throw new DuplicateResourceException("VARIABLE_EXISTS", "Variable '" + key + "' already exists in environment");
-        }
+        requireUniqueVarKey(environmentId, request.key().trim());
         EnvironmentVariable variable = buildVariable(environment, request);
         return EnvironmentVariableResponse.from(variableRepository.save(variable));
     }
@@ -153,39 +143,20 @@ public class EnvironmentService {
         UpdateVariableRequest request
     ) {
         requireOwnedEnvironment(environmentId, userId);
-        EnvironmentVariable variable = variableRepository.findByIdAndEnvironmentId(variableId, environmentId)
-            .orElseThrow(() -> new ResourceNotFoundException("Environment variable not found"));
+        EnvironmentVariable variable = requireOwnedVariable(variableId, environmentId);
 
         if (request.key() != null && !request.key().isBlank()) {
             String newKey = request.key().trim();
-            if (!newKey.equals(variable.getVarKey()) && variableRepository.existsByEnvironmentIdAndVarKey(environmentId, newKey)) {
-                throw new DuplicateResourceException("VARIABLE_EXISTS", "Variable '" + newKey + "' already exists in environment");
+            if (!newKey.equals(variable.getVarKey())) {
+                requireUniqueVarKey(environmentId, newKey);
             }
             variable.setVarKey(newKey);
         }
 
         boolean targetSecret = request.secret() != null ? request.secret() : variable.isSecret();
-        String effectiveRawValue;
-        if (request.value() != null) {
-            effectiveRawValue = request.value();
-        } else if (variable.isSecret()) {
-            effectiveRawValue = variable.getEncryptedValue() != null ? cryptoService.decrypt(variable.getEncryptedValue()) : "";
-        } else {
-            effectiveRawValue = variable.getVarValue() != null ? variable.getVarValue() : "";
-        }
-
-        variable.setSecret(targetSecret);
-        if (targetSecret) {
-            variable.setVarValue(null);
-            variable.setEncryptedValue(cryptoService.encrypt(effectiveRawValue));
-        } else {
-            variable.setEncryptedValue(null);
-            variable.setVarValue(effectiveRawValue);
-        }
-
-        if (request.enabled() != null) {
-            variable.setEnabled(request.enabled());
-        }
+        String effectiveRawValue = request.value() != null ? request.value() : readRawValue(variable);
+        applyValue(variable, effectiveRawValue, targetSecret);
+        AppUtils.applyIfNotNull(request.enabled(), variable::setEnabled);
 
         return EnvironmentVariableResponse.from(variableRepository.save(variable));
     }
@@ -193,9 +164,7 @@ public class EnvironmentService {
     @Transactional
     public void deleteVariable(UUID environmentId, UUID variableId, UUID userId) {
         requireOwnedEnvironment(environmentId, userId);
-        EnvironmentVariable variable = variableRepository.findByIdAndEnvironmentId(variableId, environmentId)
-            .orElseThrow(() -> new ResourceNotFoundException("Environment variable not found"));
-        variableRepository.delete(variable);
+        variableRepository.delete(requireOwnedVariable(variableId, environmentId));
     }
 
     @Transactional(readOnly = true)
@@ -215,13 +184,9 @@ public class EnvironmentService {
         Environment environment = requireOwnedEnvironment(environmentId, userId);
         Map<String, String> resolved = new LinkedHashMap<>();
         for (EnvironmentVariable var : environment.getVariables()) {
-            if (!var.isEnabled()) {
-                continue;
+            if (var.isEnabled()) {
+                resolved.put(var.getVarKey(), readRawValue(var));
             }
-            String value = var.isSecret()
-                ? cryptoService.decrypt(var.getEncryptedValue())
-                : var.getVarValue();
-            resolved.put(var.getVarKey(), value != null ? value : "");
         }
         return resolved;
     }
@@ -253,13 +218,41 @@ public class EnvironmentService {
         boolean isEnabled = request.enabled() == null || request.enabled();
         String rawValue = request.value() != null ? request.value() : "";
 
-        return EnvironmentVariable.builder()
+        EnvironmentVariable variable = EnvironmentVariable.builder()
             .environment(environment)
             .varKey(request.key().trim())
-            .secret(isSecret)
             .enabled(isEnabled)
-            .varValue(isSecret ? null : rawValue)
-            .encryptedValue(isSecret ? cryptoService.encrypt(rawValue) : null)
             .build();
+        applyValue(variable, rawValue, isSecret);
+        return variable;
+    }
+
+    private EnvironmentVariable requireOwnedVariable(UUID variableId, UUID environmentId) {
+        return variableRepository.findByIdAndEnvironmentId(variableId, environmentId)
+            .orElseThrow(() -> new ResourceNotFoundException("Environment variable not found"));
+    }
+
+    private void requireUniqueVarKey(UUID environmentId, String key) {
+        if (variableRepository.existsByEnvironmentIdAndVarKey(environmentId, key)) {
+            throw new DuplicateResourceException("VARIABLE_EXISTS", "Variable '" + key + "' already exists in environment");
+        }
+    }
+
+    private String readRawValue(EnvironmentVariable variable) {
+        if (variable.isSecret()) {
+            return variable.getEncryptedValue() != null ? cryptoService.decrypt(variable.getEncryptedValue()) : "";
+        }
+        return variable.getVarValue() != null ? variable.getVarValue() : "";
+    }
+
+    private void applyValue(EnvironmentVariable variable, String rawValue, boolean isSecret) {
+        variable.setSecret(isSecret);
+        if (isSecret) {
+            variable.setVarValue(null);
+            variable.setEncryptedValue(cryptoService.encrypt(rawValue));
+        } else {
+            variable.setEncryptedValue(null);
+            variable.setVarValue(rawValue);
+        }
     }
 }

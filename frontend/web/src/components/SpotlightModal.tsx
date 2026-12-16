@@ -4,6 +4,7 @@ import { collectionApi, incidentApi, monitorApi } from '../shared/api/api';
 import { useAuth } from '../shared/context/AuthContext';
 import type { CollectionSummary, Incident, Monitor } from '../shared/types/api';
 import { EDITORIAL_ROUTES } from './EditorialMenuOverlay';
+import { useEscapeKey } from '../shared/utils/feedback';
 import { Icon } from './Icon';
 
 interface SpotlightModalProps {
@@ -33,14 +34,7 @@ export function SpotlightModal({ open, onClose }: SpotlightModalProps) {
     });
   }, [open, activeWorkspaceId]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  useEscapeKey(open, onClose);
 
   const lower = query.trim().toLowerCase();
 

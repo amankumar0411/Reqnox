@@ -3,8 +3,8 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { Icon } from '../components/Icon';
 import { ToastBanner, type FeedbackState } from '../components/ToastBanner';
 import { authApi } from '../shared/api/api';
-import { ApiClientError } from '../shared/api/httpClient';
 import { useAuth } from '../shared/context/AuthContext';
+import { getErrorMessage } from '../shared/utils/feedback';
 
 type AuthMode = 'signin' | 'register' | 'reset';
 
@@ -88,8 +88,7 @@ export function AuthPage() {
         setPassword('');
       }
     } catch (err) {
-      const msg = err instanceof ApiClientError ? err.message : 'Authentication request failed';
-      setFeedback({ tone: 'error', message: msg });
+      setFeedback({ tone: 'error', message: getErrorMessage(err, 'Authentication request failed') });
     } finally {
       setSubmitting(false);
     }

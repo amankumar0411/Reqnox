@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
+import { AlertBanner } from '../components/AlertBanner';
 import { Icon } from '../components/Icon';
+import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useExtension } from '../shared/state/ExtensionContext';
 import type { MonitorResponse, MonitorStatus } from '../shared/types/api';
-import { formatDurationMs, formatRelativeTime, methodBadgeClass } from '../shared/utils/urlRouting';
+import { computeFleetCounts, formatDurationMs, formatRelativeTime, methodBadgeClass } from '../shared/utils/urlRouting';
 
 interface MonitorsNotificationsScreenProps {
   onOpenAuth?: () => void;
@@ -41,15 +43,10 @@ export const MonitorsNotificationsScreen: React.FC<MonitorsNotificationsScreenPr
   const [busyMonitorId, setBusyMonitorId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-  const counts = useMemo(() => {
-    let up = 0;
-    let degraded = 0;
-    for (const m of monitors) {
-      if (m.status === 'UP') up++;
-      else if (m.status === 'DEGRADED') degraded++;
-    }
-    return { up, degraded, incidents: openIncidents.length };
-  }, [monitors, openIncidents]);
+  const counts = useMemo(
+    () => computeFleetCounts(monitors, openIncidents),
+    [monitors, openIncidents]
+  );
 
   const filteredMonitors = useMemo(() => {
     if (statusFilter === 'ALL') return monitors;
@@ -101,89 +98,41 @@ export const MonitorsNotificationsScreen: React.FC<MonitorsNotificationsScreenPr
   return (
     <main className="flex-1 p-3 flex flex-col gap-3 min-w-0">
       {/* 1. Segmented Sub-Tab Switcher Pill */}
-      <div
-        role="tablist"
-        aria-label="Monitors and Alerts"
-        className="bg-surface-container-lowest border border-outline rounded-full p-1 grid grid-cols-2 gap-1"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'fleet'}
-          onClick={() => setSubTab('fleet')}
-          className={`rounded-full py-1.5 font-label text-label-sm transition-colors duration-state-change ${
-            subTab === 'fleet'
-              ? 'bg-primary text-on-primary'
-              : 'text-muted-taupe hover:text-on-surface'
-          }`}
-        >
-          Monitors Fleet ({monitors.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subTab === 'alerts'}
-          onClick={() => setSubTab('alerts')}
-          className={`rounded-full py-1.5 font-label text-label-sm inline-flex items-center justify-center gap-1.5 transition-colors duration-state-change ${
-            subTab === 'alerts'
-              ? 'bg-primary text-on-primary'
-              : 'text-muted-taupe hover:text-on-surface'
-          }`}
-        >
-          <span>Alerts Inbox</span>
-          {unreadCount > 0 && (
-            <span className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-crimson-scarlet text-on-crimson-scarlet font-mono text-eyebrow-mono tabular-nums">
-              {unreadCount}
-            </span>
-          )}
-        </button>
-      </div>
+      <SegmentedTabs
+        ariaLabel="Monitors and Alerts"
+        activeId={subTab}
+        onSelect={setSubTab}
+        tabs={[
+          { id: 'fleet', label: `Monitors Fleet (${monitors.length})` },
+          { id: 'alerts', label: 'Alerts Inbox', badgeCount: unreadCount },
+        ]}
+      />
 
       {/* 2. Summary Telemetry Strip */}
       <div className="grid grid-cols-3 gap-2">
-        <div className="bg-surface-container-lowest border border-outline border-t-2 border-t-apricot-conduit rounded-md p-2 flex flex-col gap-0.5">
-          <div className="flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-status-up" />
-            <span className="font-mono text-eyebrow-mono text-muted-taupe">UP</span>
+        {(
+          [
+            { dot: 'bg-status-up', label: 'UP', count: counts.up, valClass: 'text-on-status-up-bg' },
+            { dot: 'bg-status-degraded', label: 'DEGRADED', count: counts.degraded, valClass: 'text-on-status-degraded-bg' },
+            { dot: 'bg-crimson-scarlet', label: 'INCIDENTS', count: counts.incidents, valClass: 'text-crimson-scarlet' },
+          ] as const
+        ).map((card) => (
+          <div
+            key={card.label}
+            className="bg-surface-container-lowest border border-outline border-t-2 border-t-apricot-conduit rounded-md p-2 flex flex-col gap-0.5"
+          >
+            <div className="flex items-center gap-1">
+              <span className={`w-1.5 h-1.5 rounded-full ${card.dot}`} />
+              <span className="font-mono text-eyebrow-mono text-muted-taupe">{card.label}</span>
+            </div>
+            <span className={`font-headline text-headline-md ${card.valClass} tabular-nums`}>
+              {card.count}
+            </span>
           </div>
-          <span className="font-headline text-headline-md text-on-status-up-bg tabular-nums">
-            {counts.up}
-          </span>
-        </div>
-
-        <div className="bg-surface-container-lowest border border-outline border-t-2 border-t-apricot-conduit rounded-md p-2 flex flex-col gap-0.5">
-          <div className="flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-status-degraded" />
-            <span className="font-mono text-eyebrow-mono text-muted-taupe">DEGRADED</span>
-          </div>
-          <span className="font-headline text-headline-md text-on-status-degraded-bg tabular-nums">
-            {counts.degraded}
-          </span>
-        </div>
-
-        <div className="bg-surface-container-lowest border border-outline border-t-2 border-t-apricot-conduit rounded-md p-2 flex flex-col gap-0.5">
-          <div className="flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-crimson-scarlet" />
-            <span className="font-mono text-eyebrow-mono text-muted-taupe">INCIDENTS</span>
-          </div>
-          <span className="font-headline text-headline-md text-crimson-scarlet tabular-nums">
-            {counts.incidents}
-          </span>
-        </div>
+        ))}
       </div>
 
-      {banner && (
-        <div
-          role="alert"
-          className={`px-3 py-2 rounded-sm border font-body text-body-sm ${
-            banner.kind === 'ok'
-              ? 'bg-status-up-bg border-status-up/35 text-on-status-up-bg'
-              : 'bg-crimson-tint border-crimson-scarlet/35 text-on-crimson-tint'
-          }`}
-        >
-          {banner.text}
-        </div>
-      )}
+      {banner && <AlertBanner kind={banner.kind} text={banner.text} />}
 
       {subTab === 'fleet' && (
         <>

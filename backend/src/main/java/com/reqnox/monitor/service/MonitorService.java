@@ -23,6 +23,7 @@ import com.reqnox.request.entity.HttpMethodType;
 import com.reqnox.request.service.ApiRequestService;
 import com.reqnox.user.entity.User;
 import com.reqnox.user.service.UserService;
+import com.reqnox.util.AppUtils;
 import com.reqnox.workspace.entity.Workspace;
 import com.reqnox.workspace.service.WorkspaceService;
 import lombok.RequiredArgsConstructor;
@@ -63,9 +64,7 @@ public class MonitorService {
         MonitorStatus status,
         Pageable pageable
     ) {
-        if (workspaceId != null) {
-            workspaceService.requireOwnedWorkspace(workspaceId, userId);
-        }
+        workspaceService.verifyOptionalOwnedWorkspace(workspaceId, userId);
         Page<MonitorResponse> page = monitorRepository
             .findByOwnerFiltered(userId, workspaceId, status, pageable)
             .map(MonitorResponse::from);
@@ -180,24 +179,14 @@ public class MonitorService {
             environmentService.requireOwnedEnvironment(request.environmentId(), userId);
             monitor.setEnvironmentId(request.environmentId());
         }
-        if (request.name() != null && !request.name().isBlank()) {
-            monitor.setName(request.name().trim());
-        }
-        if (request.method() != null) {
-            monitor.setMethod(request.method());
-        }
-        if (request.url() != null && !request.url().isBlank()) {
-            monitor.setUrl(request.url().trim());
-        }
+        AppUtils.applyIfNotBlank(request.name(), monitor::setName);
+        AppUtils.applyIfNotNull(request.method(), monitor::setMethod);
+        AppUtils.applyIfNotBlank(request.url(), monitor::setUrl);
         if (request.headers() != null) {
             monitor.setHeadersJson(serializeHeaders(request.headers()));
         }
-        if (request.bodyType() != null) {
-            monitor.setBodyType(request.bodyType());
-        }
-        if (request.rawBody() != null) {
-            monitor.setRawBody(request.rawBody());
-        }
+        AppUtils.applyIfNotNull(request.bodyType(), monitor::setBodyType);
+        AppUtils.applyIfNotNull(request.rawBody(), monitor::setRawBody);
         if (request.authType() != null) {
             monitor.setAuthType(request.authType());
             if (request.authType() == AuthType.NONE) {
@@ -210,39 +199,17 @@ public class MonitorService {
         if (request.interval() != null) {
             monitor.setIntervalSeconds(request.interval().getSeconds());
         }
-        if (request.timeoutMs() != null) {
-            monitor.setTimeoutMs(request.timeoutMs());
-        }
-        if (request.followRedirects() != null) {
-            monitor.setFollowRedirects(request.followRedirects());
-        }
-        if (request.expectedStatusCode() != null) {
-            monitor.setExpectedStatusCode(request.expectedStatusCode());
-        }
-        if (request.maxResponseTimeMs() != null) {
-            monitor.setMaxResponseTimeMs(request.maxResponseTimeMs());
-        }
-        if (request.failureThreshold() != null) {
-            monitor.setFailureThreshold(request.failureThreshold());
-        }
-        if (request.recoveryThreshold() != null) {
-            monitor.setRecoveryThreshold(request.recoveryThreshold());
-        }
-        if (request.notifyOnDown() != null) {
-            monitor.setNotifyOnDown(request.notifyOnDown());
-        }
-        if (request.notifyOnRecovery() != null) {
-            monitor.setNotifyOnRecovery(request.notifyOnRecovery());
-        }
-        if (request.notifyOnSlowResponse() != null) {
-            monitor.setNotifyOnSlowResponse(request.notifyOnSlowResponse());
-        }
-        if (request.checkSslExpiry() != null) {
-            monitor.setCheckSslExpiry(request.checkSslExpiry());
-        }
-        if (request.sslExpiryWarningDays() != null) {
-            monitor.setSslExpiryWarningDays(request.sslExpiryWarningDays());
-        }
+        AppUtils.applyIfNotNull(request.timeoutMs(), monitor::setTimeoutMs);
+        AppUtils.applyIfNotNull(request.followRedirects(), monitor::setFollowRedirects);
+        AppUtils.applyIfNotNull(request.expectedStatusCode(), monitor::setExpectedStatusCode);
+        AppUtils.applyIfNotNull(request.maxResponseTimeMs(), monitor::setMaxResponseTimeMs);
+        AppUtils.applyIfNotNull(request.failureThreshold(), monitor::setFailureThreshold);
+        AppUtils.applyIfNotNull(request.recoveryThreshold(), monitor::setRecoveryThreshold);
+        AppUtils.applyIfNotNull(request.notifyOnDown(), monitor::setNotifyOnDown);
+        AppUtils.applyIfNotNull(request.notifyOnRecovery(), monitor::setNotifyOnRecovery);
+        AppUtils.applyIfNotNull(request.notifyOnSlowResponse(), monitor::setNotifyOnSlowResponse);
+        AppUtils.applyIfNotNull(request.checkSslExpiry(), monitor::setCheckSslExpiry);
+        AppUtils.applyIfNotNull(request.sslExpiryWarningDays(), monitor::setSslExpiryWarningDays);
 
         return MonitorResponse.from(monitorRepository.save(monitor));
     }
@@ -298,7 +265,7 @@ public class MonitorService {
         long successful = checks.stream().filter(Execution::isSuccess).count();
         long failed = total - successful;
         // Missing observations are never treated as uptime: 0 checks -> 0.0%
-        double uptimePct = total == 0 ? 0.0 : Math.round((successful * 10000.0) / total) / 100.0;
+        double uptimePct = total == 0 ? 0.0 : AppUtils.round2((successful * 100.0) / total);
 
         List<Long> latencies = checks.stream()
             .map(Execution::getResponseTimeMs)
@@ -306,10 +273,10 @@ public class MonitorService {
             .toList();
 
         double avg = latencies.isEmpty() ? 0.0
-            : Math.round(latencies.stream().mapToLong(Long::longValue).average().orElse(0.0) * 100.0) / 100.0;
+            : AppUtils.round2(latencies.stream().mapToLong(Long::longValue).average().orElse(0.0));
         long min = latencies.isEmpty() ? 0L : latencies.get(0);
         long max = latencies.isEmpty() ? 0L : latencies.get(latencies.size() - 1);
-        long p95 = percentile(latencies, 0.95);
+        long p95 = AppUtils.percentile(latencies, 0.95);
 
         return new MonitorStatsResponse(
             monitorId,
@@ -331,12 +298,6 @@ public class MonitorService {
     public Monitor requireOwnedMonitor(UUID monitorId, UUID userId) {
         return monitorRepository.findByIdAndOwnerId(monitorId, userId)
             .orElseThrow(() -> new ResourceNotFoundException("Monitor not found"));
-    }
-
-    private long percentile(List<Long> sorted, double p) {
-        if (sorted.isEmpty()) return 0L;
-        int idx = (int) Math.ceil(p * sorted.size()) - 1;
-        return sorted.get(Math.max(0, Math.min(idx, sorted.size() - 1)));
     }
 
     private String serializeHeaders(List<KeyValueDto> headers) {

@@ -28,6 +28,7 @@ import com.reqnox.request.repository.ApiRequestRepository;
 import com.reqnox.request.service.ApiRequestService;
 import com.reqnox.user.entity.User;
 import com.reqnox.user.service.UserService;
+import com.reqnox.util.AppUtils;
 import com.reqnox.workspace.entity.Workspace;
 import com.reqnox.workspace.service.WorkspaceService;
 import lombok.RequiredArgsConstructor;
@@ -66,10 +67,8 @@ public class CollectionService {
         String search,
         Pageable pageable
     ) {
-        if (workspaceId != null) {
-            workspaceService.requireOwnedWorkspace(workspaceId, userId);
-        }
-        String normalizedSearch = (search == null || search.isBlank()) ? null : search.trim();
+        workspaceService.verifyOptionalOwnedWorkspace(workspaceId, userId);
+        String normalizedSearch = AppUtils.trimToNull(search);
         Page<CollectionSummaryResponse> page = collectionRepository
             .searchCollections(userId, workspaceId, normalizedSearch, pageable)
             .map(CollectionSummaryResponse::from);
@@ -93,15 +92,9 @@ public class CollectionService {
     @Transactional(readOnly = true)
     public CollectionDetailResponse getCollectionDetail(UUID collectionId, UUID userId) {
         ApiCollection collection = requireOwnedCollection(collectionId, userId);
-        List<CollectionFolder> allFolders = folderRepository.findAllByCollectionIdOrderBySortOrderAscCreatedAtAsc(collectionId);
+        Map<UUID, List<CollectionFolder>> childrenByParent = loadFoldersByParent(collectionId);
         List<ApiRequest> allRequests = apiRequestRepository
             .findAllByCollectionIdAndOwnerIdOrderBySortOrderAscCreatedAtAsc(collectionId, userId);
-
-        Map<UUID, List<CollectionFolder>> childrenByParent = new HashMap<>();
-        for (CollectionFolder folder : allFolders) {
-            UUID parentId = folder.getParentFolder() != null ? folder.getParentFolder().getId() : null;
-            childrenByParent.computeIfAbsent(parentId, k -> new ArrayList<>()).add(folder);
-        }
 
         Map<UUID, List<ApiRequestResponse>> requestsByFolder = new HashMap<>();
         List<ApiRequestResponse> rootRequests = new ArrayList<>();
@@ -130,9 +123,7 @@ public class CollectionService {
     @Transactional
     public CollectionSummaryResponse updateCollection(UUID collectionId, UUID userId, UpdateCollectionRequest request) {
         ApiCollection collection = requireOwnedCollection(collectionId, userId);
-        if (request.name() != null && !request.name().isBlank()) {
-            collection.setName(request.name().trim());
-        }
+        AppUtils.applyIfNotBlank(request.name(), collection::setName);
         if (request.description() != null) {
             collection.setDescription(request.description().trim());
         }
@@ -155,12 +146,7 @@ public class CollectionService {
             .description(source.getDescription())
             .build());
 
-        List<CollectionFolder> sourceFolders = folderRepository.findAllByCollectionIdOrderBySortOrderAscCreatedAtAsc(collectionId);
-        Map<UUID, List<CollectionFolder>> foldersByParent = new HashMap<>();
-        for (CollectionFolder f : sourceFolders) {
-            UUID parentId = f.getParentFolder() != null ? f.getParentFolder().getId() : null;
-            foldersByParent.computeIfAbsent(parentId, k -> new ArrayList<>()).add(f);
-        }
+        Map<UUID, List<CollectionFolder>> foldersByParent = loadFoldersByParent(collectionId);
 
         Map<UUID, CollectionFolder> oldToNewFolder = new HashMap<>();
         copyFoldersRecursively(null, null, copy, foldersByParent, oldToNewFolder);
@@ -180,26 +166,16 @@ public class CollectionService {
     @Transactional
     public CollectionFolderTreeDto createFolder(UUID collectionId, UUID userId, CreateFolderRequest request) {
         ApiCollection collection = requireOwnedCollection(collectionId, userId);
-        CollectionFolder parent = null;
-        if (request.parentFolderId() != null) {
-            parent = folderRepository.findByIdAndCollectionId(request.parentFolderId(), collectionId)
-                .orElseThrow(() -> new ResourceNotFoundException("Parent folder not found in collection"));
-        }
+        CollectionFolder parent = request.parentFolderId() != null
+            ? requireOwnedFolder(request.parentFolderId(), collectionId, "Parent folder not found in collection")
+            : null;
         CollectionFolder saved = folderRepository.save(CollectionFolder.builder()
             .collection(collection)
             .parentFolder(parent)
             .name(request.name().trim())
             .sortOrder(0)
             .build());
-        return new CollectionFolderTreeDto(
-            saved.getId(),
-            parent != null ? parent.getId() : null,
-            saved.getName(),
-            List.of(),
-            List.of(),
-            saved.getCreatedAt(),
-            saved.getUpdatedAt()
-        );
+        return toLeafFolderDto(saved);
     }
 
     @Transactional
@@ -210,27 +186,15 @@ public class CollectionService {
         UpdateFolderRequest request
     ) {
         requireOwnedCollection(collectionId, userId);
-        CollectionFolder folder = folderRepository.findByIdAndCollectionId(folderId, collectionId)
-            .orElseThrow(() -> new ResourceNotFoundException("Folder not found"));
+        CollectionFolder folder = requireOwnedFolder(folderId, collectionId, "Folder not found");
         folder.setName(request.name().trim());
-        CollectionFolder saved = folderRepository.save(folder);
-        return new CollectionFolderTreeDto(
-            saved.getId(),
-            saved.getParentFolder() != null ? saved.getParentFolder().getId() : null,
-            saved.getName(),
-            List.of(),
-            List.of(),
-            saved.getCreatedAt(),
-            saved.getUpdatedAt()
-        );
+        return toLeafFolderDto(folderRepository.save(folder));
     }
 
     @Transactional
     public void deleteFolder(UUID collectionId, UUID folderId, UUID userId) {
         requireOwnedCollection(collectionId, userId);
-        CollectionFolder folder = folderRepository.findByIdAndCollectionId(folderId, collectionId)
-            .orElseThrow(() -> new ResourceNotFoundException("Folder not found"));
-        folderRepository.delete(folder);
+        folderRepository.delete(requireOwnedFolder(folderId, collectionId, "Folder not found"));
     }
 
     @Transactional
@@ -253,8 +217,8 @@ public class CollectionService {
         ApiCollection collection = collectionRepository.save(ApiCollection.builder()
             .workspace(workspace)
             .owner(owner)
-            .name(name.length() > 150 ? name.substring(0, 150) : name)
-            .description(description != null && description.length() > 1000 ? description.substring(0, 1000) : description)
+            .name(AppUtils.truncate(name, 150))
+            .description(AppUtils.truncate(description, 1000))
             .build());
 
         JsonNode items = root.get("item");
@@ -293,6 +257,32 @@ public class CollectionService {
     public ApiCollection requireOwnedCollection(UUID collectionId, UUID userId) {
         return collectionRepository.findByIdAndOwnerId(collectionId, userId)
             .orElseThrow(() -> new ResourceNotFoundException("Collection not found"));
+    }
+
+    private CollectionFolder requireOwnedFolder(UUID folderId, UUID collectionId, String message) {
+        return folderRepository.findByIdAndCollectionId(folderId, collectionId)
+            .orElseThrow(() -> new ResourceNotFoundException(message));
+    }
+
+    private Map<UUID, List<CollectionFolder>> loadFoldersByParent(UUID collectionId) {
+        Map<UUID, List<CollectionFolder>> byParent = new HashMap<>();
+        for (CollectionFolder folder : folderRepository.findAllByCollectionIdOrderBySortOrderAscCreatedAtAsc(collectionId)) {
+            UUID parentId = folder.getParentFolder() != null ? folder.getParentFolder().getId() : null;
+            byParent.computeIfAbsent(parentId, k -> new ArrayList<>()).add(folder);
+        }
+        return byParent;
+    }
+
+    private CollectionFolderTreeDto toLeafFolderDto(CollectionFolder saved) {
+        return new CollectionFolderTreeDto(
+            saved.getId(),
+            saved.getParentFolder() != null ? saved.getParentFolder().getId() : null,
+            saved.getName(),
+            List.of(),
+            List.of(),
+            saved.getCreatedAt(),
+            saved.getUpdatedAt()
+        );
     }
 
     private List<CollectionFolderTreeDto> buildFolderTree(
@@ -587,20 +577,16 @@ public class CollectionService {
     private Map<String, Object> exportRequest(ApiRequestResponse req) {
         Map<String, Object> urlObj = new LinkedHashMap<>();
         urlObj.put("raw", req.url());
-        urlObj.put("query", req.parameters().stream().map(p -> Map.of(
-            "key", p.key(),
-            "value", p.value() != null ? p.value() : "",
-            "disabled", !Boolean.TRUE.equals(p.enabled())
-        )).toList());
+        urlObj.put("query", req.parameters().stream()
+            .map(p -> postmanKvMap(p.key(), p.value(), p.enabled()))
+            .toList());
 
         Map<String, Object> reqObj = new LinkedHashMap<>();
         reqObj.put("method", req.method().name());
         reqObj.put("url", urlObj);
-        reqObj.put("header", req.headers().stream().map(h -> Map.of(
-            "key", h.key(),
-            "value", h.value() != null ? h.value() : "",
-            "disabled", !Boolean.TRUE.equals(h.enabled())
-        )).toList());
+        reqObj.put("header", req.headers().stream()
+            .map(h -> postmanKvMap(h.key(), h.value(), h.enabled()))
+            .toList());
 
         if (req.bodyType() != BodyType.NONE && req.rawBody() != null) {
             Map<String, Object> bodyObj = new LinkedHashMap<>();
@@ -615,5 +601,13 @@ public class CollectionService {
         item.put("name", req.name());
         item.put("request", reqObj);
         return item;
+    }
+
+    private Map<String, Object> postmanKvMap(String key, String value, Boolean enabled) {
+        return Map.of(
+            "key", key,
+            "value", value != null ? value : "",
+            "disabled", !Boolean.TRUE.equals(enabled)
+        );
     }
 }

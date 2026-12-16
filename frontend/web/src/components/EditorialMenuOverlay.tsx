@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { useEscapeKey } from '../shared/utils/feedback';
 
 export interface EditorialRouteItem {
   index: string;
@@ -27,14 +27,7 @@ interface EditorialMenuOverlayProps {
 }
 
 export function EditorialMenuOverlay({ open, onClose, activePath }: EditorialMenuOverlayProps) {
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  useEscapeKey(open, onClose);
 
   if (!open) return null;
 

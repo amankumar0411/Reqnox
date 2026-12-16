@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Icon } from '../components/Icon';
+import { ModalDialog } from '../components/ModalDialog';
 import { ToastBanner, type FeedbackState } from '../components/ToastBanner';
 import { collectionApi, requestApi } from '../shared/api/api';
-import { ApiClientError } from '../shared/api/httpClient';
 import { useAuth } from '../shared/context/AuthContext';
 import type {
   AssertionRule,
@@ -20,7 +20,9 @@ import type {
   SaveApiRequestPayload,
   SavedApiRequest,
 } from '../shared/types/api';
+import { runWithFeedback, updateAtIndex } from '../shared/utils/feedback';
 import {
+  downloadBlob,
   formatBytes,
   httpStatusBadgeClass,
   methodBadgeStyle,
@@ -102,7 +104,7 @@ export function StudioCollectionsPage({ collectionsFocus = false }: { collection
   const [newFolderName, setNewFolderName] = useState('');
 
   const loadCollections = useCallback(async () => {
-    try {
+    await runWithFeedback(setFeedback, 'Failed to load collections', async () => {
       const [colPage, reqPage] = await Promise.all([
         collectionApi.list({ workspaceId: activeWorkspaceId, search: drawerFilter || undefined, page: 0, size: 50 }),
         requestApi.list({ workspaceId: activeWorkspaceId, search: drawerFilter || undefined, page: 0, size: 50 }),
@@ -115,12 +117,7 @@ export function StudioCollectionsPage({ collectionsFocus = false }: { collection
       } else if (selectedCollectionId && !colPage.items.some((c) => c.id === selectedCollectionId)) {
         setSelectedCollectionId(colPage.items[0]?.id ?? null);
       }
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Failed to load collections',
-      });
-    }
+    });
   }, [activeWorkspaceId, drawerFilter, selectedCollectionId]);
 
   useEffect(() => {
@@ -218,18 +215,15 @@ export function StudioCollectionsPage({ collectionsFocus = false }: { collection
     setSaving(true);
     setFeedback(null);
     try {
-      const payload = buildPayload();
-      const saved = activeRequestId
-        ? await requestApi.update(activeRequestId, payload)
-        : await requestApi.create(payload);
-      setActiveRequestId(saved.id);
-      setFeedback({ tone: 'success', message: `Saved "${saved.name}".` });
-      loadCollections();
-      loadCollectionTree();
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Unable to save request',
+      await runWithFeedback(setFeedback, 'Unable to save request', async () => {
+        const payload = buildPayload();
+        const saved = activeRequestId
+          ? await requestApi.update(activeRequestId, payload)
+          : await requestApi.create(payload);
+        setActiveRequestId(saved.id);
+        loadCollections();
+        loadCollectionTree();
+        return { tone: 'success', message: `Saved "${saved.name}".` };
       });
     } finally {
       setSaving(false);
@@ -240,28 +234,25 @@ export function StudioCollectionsPage({ collectionsFocus = false }: { collection
     setExecuting(true);
     setFeedback(null);
     try {
-      const result = await requestApi.executeAdHoc({
-        workspaceId: activeWorkspaceId,
-        environmentId: activeEnvironmentId,
-        requestName: requestName.trim() || undefined,
-        method,
-        url: url.trim(),
-        bodyType,
-        rawBody: bodyType === 'NONE' ? undefined : rawBody,
-        authType,
-        authConfig: authType === 'NONE' ? undefined : (authConfig as Record<string, unknown>),
-        timeoutMs,
-        followRedirects,
-        captureResponseBody: true,
-        headers: headersList.filter((h) => h.key.trim().length > 0),
-        parameters: paramsList.filter((p) => p.key.trim().length > 0),
-        assertions: assertions.filter((a) => a.enabled !== false),
-      });
-      setExecutionResult(result);
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Request execution failed',
+      await runWithFeedback(setFeedback, 'Request execution failed', async () => {
+        const result = await requestApi.executeAdHoc({
+          workspaceId: activeWorkspaceId,
+          environmentId: activeEnvironmentId,
+          requestName: requestName.trim() || undefined,
+          method,
+          url: url.trim(),
+          bodyType,
+          rawBody: bodyType === 'NONE' ? undefined : rawBody,
+          authType,
+          authConfig: authType === 'NONE' ? undefined : (authConfig as Record<string, unknown>),
+          timeoutMs,
+          followRedirects,
+          captureResponseBody: true,
+          headers: headersList.filter((h) => h.key.trim().length > 0),
+          parameters: paramsList.filter((p) => p.key.trim().length > 0),
+          assertions: assertions.filter((a) => a.enabled !== false),
+        });
+        setExecutionResult(result);
       });
     } finally {
       setExecuting(false);
@@ -271,7 +262,7 @@ export function StudioCollectionsPage({ collectionsFocus = false }: { collection
   const handleCreateCollection = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newColName.trim()) return;
-    try {
+    await runWithFeedback(setFeedback, 'Failed to create collection', async () => {
       const created = await collectionApi.create({
         workspaceId: activeWorkspaceId,
         name: newColName.trim(),
@@ -281,19 +272,14 @@ export function StudioCollectionsPage({ collectionsFocus = false }: { collection
       setNewColDesc('');
       setShowNewColModal(false);
       setSelectedCollectionId(created.id);
-      setFeedback({ tone: 'success', message: `Collection "${created.name}" created.` });
       loadCollections();
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Failed to create collection',
-      });
-    }
+      return { tone: 'success', message: `Collection "${created.name}" created.` };
+    });
   };
 
   const handleImportPostman = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
+    await runWithFeedback(setFeedback, 'Invalid Postman Collection v2.1 JSON', async () => {
       const parsed = JSON.parse(postmanJsonText);
       const imported = await collectionApi.importPostman({
         workspaceId: activeWorkspaceId,
@@ -302,38 +288,25 @@ export function StudioCollectionsPage({ collectionsFocus = false }: { collection
       setShowImportPostman(false);
       setPostmanJsonText('');
       setSelectedCollectionId(imported.id);
-      setFeedback({ tone: 'success', message: `Imported Postman collection "${imported.name}".` });
       loadCollections();
       loadCollectionTree();
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Invalid Postman Collection v2.1 JSON',
-      });
-    }
+      return { tone: 'success', message: `Imported Postman collection "${imported.name}".` };
+    });
   };
 
-  const handleExportCollection = async (id: string, name: string) => {
-    try {
+  const handleExportCollection = (id: string, name: string) =>
+    runWithFeedback(setFeedback, 'Export failed', async () => {
       const data = await collectionApi.exportJson(id);
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const href = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = href;
-      a.download = `${name.toLowerCase().replace(/\s+/g, '-')}.postman_collection.json`;
-      a.click();
-      URL.revokeObjectURL(href);
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Export failed',
-      });
-    }
-  };
+      downloadBlob(
+        JSON.stringify(data, null, 2),
+        `${name.toLowerCase().replace(/\s+/g, '-')}.postman_collection.json`,
+        'application/json',
+      );
+    });
 
   const handleImportCurl = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
+    await runWithFeedback(setFeedback, 'Could not parse cURL command', async () => {
       const parsed = (await requestApi.importCurl({
         curlCommand: curlCommandText,
         workspaceId: activeWorkspaceId,
@@ -350,27 +323,17 @@ export function StudioCollectionsPage({ collectionsFocus = false }: { collection
       setAuthConfig(parsed.authConfig || {});
       setShowCurlModal(false);
       setCurlCommandText('');
-      setFeedback({ tone: 'success', message: 'Parsed cURL command safely into composer.' });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Could not parse cURL command',
-      });
-    }
+      return { tone: 'success', message: 'Parsed cURL command safely into composer.' };
+    });
   };
 
   const handleCreateFolder = async () => {
     if (!selectedCollectionId || !newFolderName.trim()) return;
-    try {
+    await runWithFeedback(setFeedback, 'Could not create folder', async () => {
       await collectionApi.createFolder(selectedCollectionId, { name: newFolderName.trim() });
       setNewFolderName('');
       loadCollectionTree();
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        message: err instanceof ApiClientError ? err.message : 'Could not create folder',
-      });
-    }
+    });
   };
 
   const urlTokens = useMemo(() => splitInterpolatedTokens(url), [url]);
@@ -912,11 +875,9 @@ export function StudioCollectionsPage({ collectionsFocus = false }: { collection
                     <div key={idx} className="grid grid-cols-12 gap-gutter-xs items-center">
                       <select
                         value={rule.assertionType}
-                        onChange={(e) => {
-                          const next = [...assertions];
-                          next[idx] = { ...rule, assertionType: e.target.value as AssertionType };
-                          setAssertions(next);
-                        }}
+                        onChange={(e) =>
+                          setAssertions(updateAtIndex(assertions, idx, { assertionType: e.target.value as AssertionType }))
+                        }
                         className="col-span-5 rounded-sm border border-outline bg-surface-container-low px-2 py-1 font-mono text-[11px]"
                       >
                         {ASSERTION_TYPES.map((t) => (
@@ -928,22 +889,16 @@ export function StudioCollectionsPage({ collectionsFocus = false }: { collection
                       <input
                         type="text"
                         value={rule.target || ''}
-                        onChange={(e) => {
-                          const next = [...assertions];
-                          next[idx] = { ...rule, target: e.target.value };
-                          setAssertions(next);
-                        }}
+                        onChange={(e) => setAssertions(updateAtIndex(assertions, idx, { target: e.target.value }))}
                         placeholder="target / $.path"
                         className="col-span-3 rounded-sm border border-outline bg-surface-container-low px-2 py-1 font-mono text-[11px]"
                       />
                       <input
                         type="text"
                         value={rule.expectedValue || ''}
-                        onChange={(e) => {
-                          const next = [...assertions];
-                          next[idx] = { ...rule, expectedValue: e.target.value };
-                          setAssertions(next);
-                        }}
+                        onChange={(e) =>
+                          setAssertions(updateAtIndex(assertions, idx, { expectedValue: e.target.value }))
+                        }
                         placeholder="expected"
                         className="col-span-3 rounded-sm border border-outline bg-surface-container-low px-2 py-1 font-mono text-[11px]"
                       />
@@ -1207,32 +1162,20 @@ function KeyValueEditor({
           <input
             type="checkbox"
             checked={row.enabled !== false}
-            onChange={(e) => {
-              const next = [...rows];
-              next[idx] = { ...row, enabled: e.target.checked };
-              onChange(next);
-            }}
+            onChange={(e) => onChange(updateAtIndex(rows, idx, { enabled: e.target.checked }))}
             className="col-span-1 rounded text-primary focus:ring-0"
           />
           <input
             type="text"
             value={row.key}
-            onChange={(e) => {
-              const next = [...rows];
-              next[idx] = { ...row, key: e.target.value };
-              onChange(next);
-            }}
+            onChange={(e) => onChange(updateAtIndex(rows, idx, { key: e.target.value }))}
             placeholder={keyPlaceholder}
             className="col-span-5 rounded-sm border border-outline bg-surface-container-low px-2 py-1 font-mono text-mono-sm"
           />
           <input
             type="text"
             value={row.value}
-            onChange={(e) => {
-              const next = [...rows];
-              next[idx] = { ...row, value: e.target.value };
-              onChange(next);
-            }}
+            onChange={(e) => onChange(updateAtIndex(rows, idx, { value: e.target.value }))}
             placeholder={valuePlaceholder}
             className="col-span-5 rounded-sm border border-outline bg-surface-container-low px-2 py-1 font-mono text-mono-sm"
           />
@@ -1252,36 +1195,6 @@ function KeyValueEditor({
       >
         {addLabel}
       </button>
-    </div>
-  );
-}
-
-function ModalDialog({
-  title,
-  onClose,
-  children,
-}: {
-  title: string;
-  onClose: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      className="fixed inset-0 z-50 bg-on-surface/35 backdrop-blur-xs flex items-center justify-center p-gutter-md"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-lg rounded-lg bg-surface-container-lowest border border-outline p-gutter-lg shadow-xl flex flex-col gap-gutter-md"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-outline pb-gutter-sm">
-          <h3 className="font-headline text-headline-md text-on-surface">{title}</h3>
-          <button type="button" onClick={onClose} className="text-muted-taupe hover:text-on-surface">
-            <Icon name="close" size={18} />
-          </button>
-        </div>
-        {children}
-      </div>
     </div>
   );
 }

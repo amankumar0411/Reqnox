@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
+import { AlertBanner } from '../components/AlertBanner';
 import { Icon } from '../components/Icon';
+import { SegmentedTabs } from '../components/SegmentedTabs';
 import { useExtension } from '../shared/state/ExtensionContext';
 import type { EnvironmentType, EnvironmentVariableResponse } from '../shared/types/api';
 import { formatClockTime, methodBadgeClass, statusBadgeClass } from '../shared/utils/urlRouting';
@@ -131,45 +133,17 @@ export const EnvironmentsHistoryScreen: React.FC<EnvironmentsHistoryScreenProps>
   return (
     <main className="flex-1 p-3 flex flex-col gap-3 min-w-0">
       {/* 1. Top Segmented Mode Switcher Pill */}
-      <div
-        role="tablist"
-        aria-label="Environment and History mode"
-        className="bg-surface-container-lowest border border-outline rounded-full p-1 grid grid-cols-2 gap-1"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={segTab === 'env'}
-          onClick={() => setSegTab('env')}
-          className={`rounded-full py-1.5 font-label text-label-sm transition-colors duration-state-change ${
-            segTab === 'env'
-              ? 'bg-primary text-on-primary'
-              : 'text-muted-taupe hover:text-on-surface'
-          }`}
-        >
-          Environments Vault
-        </button>
+      <SegmentedTabs
+        ariaLabel="Environment and History mode"
+        activeId={segTab}
+        onSelect={setSegTab}
+        tabs={[
+          { id: 'env', label: 'Environments Vault' },
+          { id: 'hist', label: 'Execution History' },
+        ]}
+      />
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={segTab === 'hist'}
-          onClick={() => setSegTab('hist')}
-          className={`rounded-full py-1.5 font-label text-label-sm transition-colors duration-state-change ${
-            segTab === 'hist'
-              ? 'bg-primary text-on-primary'
-              : 'text-muted-taupe hover:text-on-surface'
-          }`}
-        >
-          Execution History
-        </button>
-      </div>
-
-      {error && (
-        <div className="px-3 py-2 rounded-sm bg-crimson-tint border border-crimson-scarlet/35 text-on-crimson-tint font-body text-body-sm">
-          {error}
-        </div>
-      )}
+      {error && <AlertBanner text={error} />}
 
       {/* 2. Environments Vault Section */}
       {segTab === 'env' && (

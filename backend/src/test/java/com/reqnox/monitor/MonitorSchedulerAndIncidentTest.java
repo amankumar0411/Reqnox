@@ -16,9 +16,9 @@ import com.reqnox.monitor.service.MonitorExecutionService;
 import com.reqnox.request.entity.AuthType;
 import com.reqnox.request.entity.BodyType;
 import com.reqnox.request.entity.HttpMethodType;
+import com.reqnox.request.service.ApiRequestService;
 import com.reqnox.scheduler.MonitorSchedulerService;
 import com.reqnox.user.entity.User;
-import com.reqnox.util.CryptoService;
 import com.reqnox.workspace.entity.Workspace;
 import com.reqnox.workspace.service.WorkspaceService;
 import org.junit.jupiter.api.BeforeEach;
@@ -68,7 +68,7 @@ class MonitorSchedulerAndIncidentTest {
             monitorRepository,
             httpExecutionService,
             incidentService,
-            new CryptoService("dGVzdC1hZXMtZ2NtLWtleS0zMi1ieXRlcy1sb25nISE="),
+            mock(ApiRequestService.class),
             JsonMapper.builder().build(),
             eventPublisher
         );

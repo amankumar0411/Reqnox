@@ -25,6 +25,7 @@ import {
   setLocalSecretOverride as persistLocalSecretOverride,
   STORAGE_KEYS,
 } from '../storage/extensionStorage';
+import { draftToSavePayload, toRequestDraft } from '../utils/urlRouting';
 import type {
   ApiRequestResponse,
   CollectionDetailResponse,
@@ -545,33 +546,25 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     []
   );
 
-  const login = useCallback(
-    async (email: string, password: string) => {
-      const res = await reqnoxClient.login({
-        email: email.trim(),
-        password,
-        clientType: 'EXTENSION',
-      });
-      setUser(res.user);
+  const finishAuthSession = useCallback(
+    async (userObj: UserResponse) => {
+      setUser(userObj);
       setHasToken(true);
       await syncAll();
     },
     [syncAll]
   );
 
+  const login = useCallback(
+    (email: string, password: string) =>
+      reqnoxClient.login({ email: email.trim(), password, clientType: 'EXTENSION' }).then((r) => finishAuthSession(r.user)),
+    [finishAuthSession]
+  );
+
   const register = useCallback(
-    async (fullName: string, email: string, password: string) => {
-      const res = await reqnoxClient.register({
-        fullName: fullName.trim(),
-        email: email.trim(),
-        password,
-        clientType: 'EXTENSION',
-      });
-      setUser(res.user);
-      setHasToken(true);
-      await syncAll();
-    },
-    [syncAll]
+    (fullName: string, email: string, password: string) =>
+      reqnoxClient.register({ fullName: fullName.trim(), email: email.trim(), password, clientType: 'EXTENSION' }).then((r) => finishAuthSession(r.user)),
+    [finishAuthSession]
   );
 
   const logout = useCallback(async () => {
@@ -661,23 +654,7 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const openSavedRequestInRunner = useCallback(
     async (req: ApiRequestResponse, targetTab: SidePanelTab = 'runner') => {
-      await setDraft({
-        savedRequestId: req.id,
-        collectionId: req.collectionId,
-        folderId: req.folderId,
-        name: req.name,
-        method: req.method,
-        url: req.url,
-        bodyType: req.bodyType,
-        rawBody: req.rawBody ?? '',
-        authType: req.authType,
-        authConfig: req.authConfig ?? {},
-        headers: req.headers ?? [],
-        parameters: req.parameters ?? [],
-        assertions: req.assertions ?? [],
-        timeoutMs: req.timeoutMs || 10000,
-        followRedirects: req.followRedirects,
-      });
+      await setDraft(toRequestDraft(req, req.id));
       setLastExecution(null);
       await setActiveTab(targetTab);
     },
@@ -740,27 +717,11 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       folderId?: string | null;
       saveAsNew?: boolean;
     }) => {
-      const targetName = params.name.trim() || draft.name || `${draft.method} Request`;
-      const targetCollectionId = params.collectionId ?? null;
-      const targetFolderId = params.folderId ?? null;
-
-      const payload: SaveApiRequestDto = {
-        workspaceId: activeWorkspaceId,
-        collectionId: targetCollectionId,
-        folderId: targetFolderId,
-        name: targetName,
-        method: draft.method,
-        url: draft.url,
-        bodyType: draft.bodyType,
-        rawBody: draft.rawBody,
-        authType: draft.authType,
-        authConfig: draft.authType !== 'NONE' ? draft.authConfig : undefined,
-        timeoutMs: draft.timeoutMs,
-        followRedirects: draft.followRedirects,
-        headers: draft.headers.filter((h) => h.key.trim()),
-        parameters: draft.parameters.filter((p) => p.key.trim()),
-        assertions: draft.assertions,
-      };
+      const payload = draftToSavePayload(draft, activeWorkspaceId, {
+        name: params.name.trim() || draft.name || `${draft.method} Request`,
+        collectionId: params.collectionId ?? null,
+        folderId: params.folderId ?? null,
+      });
 
       const saved =
         draft.savedRequestId && !params.saveAsNew
@@ -794,23 +755,7 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         save: false,
       })) as SaveApiRequestDto;
 
-      await setDraft({
-        savedRequestId: null,
-        collectionId: parsed.collectionId ?? null,
-        folderId: parsed.folderId ?? null,
-        name: parsed.name || 'Imported cURL Request',
-        method: parsed.method,
-        url: parsed.url,
-        bodyType: parsed.bodyType ?? 'NONE',
-        rawBody: parsed.rawBody ?? '',
-        authType: parsed.authType ?? 'NONE',
-        authConfig: parsed.authConfig ?? {},
-        headers: parsed.headers ?? [],
-        parameters: parsed.parameters ?? [],
-        assertions: parsed.assertions ?? [],
-        timeoutMs: parsed.timeoutMs ?? 10000,
-        followRedirects: parsed.followRedirects ?? true,
-      });
+      await setDraft(toRequestDraft(parsed, null));
     },
     [activeWorkspaceId, setDraft]
   );
@@ -829,6 +774,15 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [activeWorkspaceId, setActiveEnvironmentId]
   );
 
+  const patchEnvironmentVariables = useCallback(
+    (environmentId: string, updater: (vars: EnvironmentResponse['variables']) => EnvironmentResponse['variables']) => {
+      setEnvironments((prev) =>
+        prev.map((env) => (env.id === environmentId ? { ...env, variables: updater(env.variables) } : env))
+      );
+    },
+    []
+  );
+
   const addEnvVariable = useCallback(
     async (
       environmentId: string,
@@ -838,13 +792,7 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         ...payload,
         enabled: true,
       });
-      setEnvironments((prev) =>
-        prev.map((env) =>
-          env.id === environmentId
-            ? { ...env, variables: [...env.variables, created] }
-            : env
-        )
-      );
+      patchEnvironmentVariables(environmentId, (vars) => [...vars, created]);
       if (payload.secret && payload.value) {
         await persistLocalSecretOverride(environmentId, payload.key, payload.value);
         if (environmentId === activeEnvironmentId) {
@@ -852,7 +800,7 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         }
       }
     },
-    [activeEnvironmentId]
+    [activeEnvironmentId, patchEnvironmentVariables]
   );
 
   const updateEnvVariable = useCallback(
@@ -861,37 +809,20 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       variableId: string,
       payload: { key?: string; value?: string; secret?: boolean; enabled?: boolean }
     ) => {
-      const updated = await reqnoxClient.updateEnvironmentVariable(
-        environmentId,
-        variableId,
-        payload
-      );
-      setEnvironments((prev) =>
-        prev.map((env) =>
-          env.id === environmentId
-            ? {
-                ...env,
-                variables: env.variables.map((v) => (v.id === variableId ? updated : v)),
-              }
-            : env
-        )
+      const updated = await reqnoxClient.updateEnvironmentVariable(environmentId, variableId, payload);
+      patchEnvironmentVariables(environmentId, (vars) =>
+        vars.map((v) => (v.id === variableId ? updated : v))
       );
     },
-    []
+    [patchEnvironmentVariables]
   );
 
   const deleteEnvVariable = useCallback(
     async (environmentId: string, variableId: string) => {
       await reqnoxClient.deleteEnvironmentVariable(environmentId, variableId);
-      setEnvironments((prev) =>
-        prev.map((env) =>
-          env.id === environmentId
-            ? { ...env, variables: env.variables.filter((v) => v.id !== variableId) }
-            : env
-        )
-      );
+      patchEnvironmentVariables(environmentId, (vars) => vars.filter((v) => v.id !== variableId));
     },
-    []
+    [patchEnvironmentVariables]
   );
 
   const createMonitor = useCallback(

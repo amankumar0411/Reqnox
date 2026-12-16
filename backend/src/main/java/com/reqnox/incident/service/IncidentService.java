@@ -10,6 +10,7 @@ import com.reqnox.incident.entity.IncidentSeverity;
 import com.reqnox.incident.entity.IncidentStatus;
 import com.reqnox.incident.repository.IncidentRepository;
 import com.reqnox.monitor.entity.Monitor;
+import com.reqnox.util.AppUtils;
 import com.reqnox.workspace.service.WorkspaceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -47,9 +48,7 @@ public class IncidentService {
         IncidentStatus status,
         Pageable pageable
     ) {
-        if (workspaceId != null) {
-            workspaceService.requireOwnedWorkspace(workspaceId, userId);
-        }
+        workspaceService.verifyOptionalOwnedWorkspace(workspaceId, userId);
         Page<IncidentResponse> page = incidentRepository
             .findFiltered(userId, workspaceId, monitorId, status, pageable)
             .map(IncidentResponse::from);
@@ -82,20 +81,15 @@ public class IncidentService {
             incident.setDowntimeSeconds(incident.computeCurrentDowntimeSeconds(now));
             incident = incidentRepository.save(incident);
 
-            eventPublisher.publishEvent(new MonitoringAlertEvent(
-                incident.getOwner().getId(),
-                incident.getWorkspace().getId(),
-                incident.getMonitor().getId(),
-                incident.getMonitor().getName(),
-                incident.getMonitor().getUrl(),
+            publishIncidentEvent(
+                incident.getMonitor(),
                 incident.getId(),
                 AlertEventType.INCIDENT_RESOLVED,
                 "[RESOLVED] Incident manually resolved: " + incident.getMonitor().getName(),
                 "Incident resolved manually by user.",
                 null,
-                null,
                 now
-            ));
+            );
         }
         return IncidentResponse.from(incident);
     }
@@ -113,7 +107,7 @@ public class IncidentService {
         if (existingOpt.isPresent()) {
             Incident existing = existingOpt.get();
             existing.setFailureCount(existing.getFailureCount() + 1);
-            existing.setErrorDescription(truncate(errorDescription, 1000));
+            existing.setErrorDescription(AppUtils.truncate(errorDescription, 1000));
             existing.setDowntimeSeconds(existing.computeCurrentDowntimeSeconds(now));
             return incidentRepository.save(existing);
         }
@@ -123,7 +117,7 @@ public class IncidentService {
             .workspace(monitor.getWorkspace())
             .owner(monitor.getOwner())
             .title(monitor.getName() + " is DOWN")
-            .errorDescription(truncate(errorDescription, 1000))
+            .errorDescription(AppUtils.truncate(errorDescription, 1000))
             .severity(severity != null ? severity : IncidentSeverity.HIGH)
             .status(IncidentStatus.OPEN)
             .failureCount(1)
@@ -131,20 +125,15 @@ public class IncidentService {
             .downtimeSeconds(0L)
             .build());
 
-        eventPublisher.publishEvent(new MonitoringAlertEvent(
-            monitor.getOwner().getId(),
-            monitor.getWorkspace().getId(),
-            monitor.getId(),
-            monitor.getName(),
-            monitor.getUrl(),
+        publishIncidentEvent(
+            monitor,
             created.getId(),
             AlertEventType.INCIDENT_OPENED,
             "[INCIDENT OPENED] " + monitor.getName() + " is DOWN",
             errorDescription != null ? errorDescription : "Monitor crossed failure threshold.",
-            null,
             monitor.getLastResponseTimeMs(),
             now
-        ));
+        );
 
         return created;
     }
@@ -163,31 +152,46 @@ public class IncidentService {
         incident.setDowntimeSeconds(incident.computeCurrentDowntimeSeconds(now));
         Incident saved = incidentRepository.save(incident);
 
+        publishIncidentEvent(
+            monitor,
+            saved.getId(),
+            AlertEventType.INCIDENT_RESOLVED,
+            "[INCIDENT RESOLVED] " + monitor.getName() + " recovered",
+            "Monitor recovered after " + saved.getDowntimeSeconds() + "s of downtime.",
+            monitor.getLastResponseTimeMs(),
+            now
+        );
+
+        return Optional.of(saved);
+    }
+
+    private void publishIncidentEvent(
+        Monitor monitor,
+        UUID incidentId,
+        AlertEventType eventType,
+        String subject,
+        String summary,
+        Long responseTimeMs,
+        Instant occurredAt
+    ) {
         eventPublisher.publishEvent(new MonitoringAlertEvent(
             monitor.getOwner().getId(),
             monitor.getWorkspace().getId(),
             monitor.getId(),
             monitor.getName(),
             monitor.getUrl(),
-            saved.getId(),
-            AlertEventType.INCIDENT_RESOLVED,
-            "[INCIDENT RESOLVED] " + monitor.getName() + " recovered",
-            "Monitor recovered after " + saved.getDowntimeSeconds() + "s of downtime.",
+            incidentId,
+            eventType,
+            subject,
+            summary,
             null,
-            monitor.getLastResponseTimeMs(),
-            now
+            responseTimeMs,
+            occurredAt
         ));
-
-        return Optional.of(saved);
     }
 
     private Incident requireOwnedIncident(UUID incidentId, UUID userId) {
         return incidentRepository.findByIdAndOwnerId(incidentId, userId)
             .orElseThrow(() -> new ResourceNotFoundException("Incident not found"));
-    }
-
-    private String truncate(String s, int max) {
-        if (s == null || s.length() <= max) return s;
-        return s.substring(0, max);
     }
 }

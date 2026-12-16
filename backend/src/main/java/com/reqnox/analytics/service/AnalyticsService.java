@@ -19,6 +19,7 @@ import com.reqnox.incident.repository.IncidentRepository;
 import com.reqnox.monitor.entity.Monitor;
 import com.reqnox.monitor.entity.MonitorStatus;
 import com.reqnox.monitor.repository.MonitorRepository;
+import com.reqnox.util.AppUtils;
 import com.reqnox.workspace.service.WorkspaceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -75,7 +76,7 @@ public class AnalyticsService {
         long activeMonitored = healthy + degraded + unhealthy;
         double availability = activeMonitored == 0
             ? 0.0
-            : round2((healthy + degraded) * 100.0 / activeMonitored);
+            : AppUtils.round2((healthy + degraded) * 100.0 / activeMonitored);
 
         long activeIncidents = incidentRepository.countByOwnerIdAndStatusIn(
             userId, List.of(IncidentStatus.OPEN, IncidentStatus.ACKNOWLEDGED)
@@ -170,7 +171,7 @@ public class AnalyticsService {
             long observed = monChecks.size();
             long ok = monChecks.stream().filter(Execution::isSuccess).count();
             long fail = observed - ok;
-            Double uptimePct = observed == 0 ? null : round2((ok * 100.0) / observed);
+            Double uptimePct = observed == 0 ? null : AppUtils.round2((ok * 100.0) / observed);
             long downtime = downtimeByMonitor.getOrDefault(monitor.getId(), 0L);
 
             totalChecks += observed;
@@ -190,7 +191,7 @@ public class AnalyticsService {
         }
 
         boolean hasObservations = totalChecks > 0;
-        double overallUptime = hasObservations ? round2((totalSuccess * 100.0) / totalChecks) : 0.0;
+        double overallUptime = hasObservations ? AppUtils.round2((totalSuccess * 100.0) / totalChecks) : 0.0;
 
         return new UptimeAnalyticsResponse(
             overallUptime,
@@ -234,16 +235,14 @@ public class AnalyticsService {
             .map(entry -> new ErrorDistributionDto(
                 entry.getKey(),
                 entry.getValue(),
-                round2((entry.getValue() * 100.0) / totalFailed)
+                AppUtils.round2((entry.getValue() * 100.0) / totalFailed)
             ))
             .toList();
     }
 
     @Transactional(readOnly = true)
     public ActivityFeedResponse getRecentActivity(UUID userId, UUID workspaceId) {
-        if (workspaceId != null) {
-            workspaceService.requireOwnedWorkspace(workspaceId, userId);
-        }
+        workspaceService.verifyOptionalOwnedWorkspace(workspaceId, userId);
         List<ExecutionHistoryDto> recentExecs = executionRepository.findTop20ByOwnerIdOrderByExecutedAtDesc(userId).stream()
             .filter(e -> workspaceId == null || workspaceId.equals(e.getWorkspace().getId()))
             .limit(10)
@@ -264,18 +263,9 @@ public class AnalyticsService {
         long successful = executions.stream().filter(Execution::isSuccess).count();
         long failed = total - successful;
 
-        double successRate = total == 0 ? 0.0 : round2((successful * 100.0) / total);
-        double errorRate = total == 0 ? 0.0 : round2((failed * 100.0) / total);
-
-        List<Long> sortedLatencies = executions.stream()
-            .map(Execution::getResponseTimeMs)
-            .sorted()
-            .toList();
-
-        double avg = sortedLatencies.isEmpty() ? 0.0
-            : round2(sortedLatencies.stream().mapToLong(Long::longValue).average().orElse(0.0));
-        long min = sortedLatencies.isEmpty() ? 0L : sortedLatencies.get(0);
-        long max = sortedLatencies.isEmpty() ? 0L : sortedLatencies.get(sortedLatencies.size() - 1);
+        double successRate = total == 0 ? 0.0 : AppUtils.round2((successful * 100.0) / total);
+        double errorRate = total == 0 ? 0.0 : AppUtils.round2((failed * 100.0) / total);
+        LatencyStats stats = computeLatencyStats(executions);
 
         Map<String, Long> methodDist = new LinkedHashMap<>();
         for (Execution e : executions) {
@@ -288,12 +278,12 @@ public class AnalyticsService {
             failed,
             successRate,
             errorRate,
-            avg,
-            min,
-            max,
-            percentile(sortedLatencies, 0.50),
-            percentile(sortedLatencies, 0.95),
-            percentile(sortedLatencies, 0.99),
+            stats.avg(),
+            stats.min(),
+            stats.max(),
+            stats.p50(),
+            stats.p95(),
+            stats.p99(),
             methodDist,
             window.from(),
             window.to()
@@ -320,8 +310,7 @@ public class AnalyticsService {
             long count = list.size();
             long successCount = list.stream().filter(Execution::isSuccess).count();
             long errorCount = count - successCount;
-            List<Long> latencies = list.stream().map(Execution::getResponseTimeMs).sorted().toList();
-            double avg = round2(latencies.stream().mapToLong(Long::longValue).average().orElse(0.0));
+            LatencyStats stats = computeLatencyStats(list);
             String label = hourlyBuckets ? HOUR_LABEL.format(entry.getKey()) : DAY_LABEL.format(entry.getKey());
 
             points.add(new ResponseTimePointDto(
@@ -330,10 +319,10 @@ public class AnalyticsService {
                 count,
                 successCount,
                 errorCount,
-                avg,
-                latencies.get(0),
-                latencies.get(latencies.size() - 1),
-                percentile(latencies, 0.95)
+                stats.avg(),
+                stats.min(),
+                stats.max(),
+                stats.p95()
             ));
         }
         return points;
@@ -355,7 +344,7 @@ public class AnalyticsService {
                 entry.getKey(),
                 categorizeStatus(entry.getKey()),
                 entry.getValue(),
-                round2((entry.getValue() * 100.0) / total)
+                AppUtils.round2((entry.getValue() * 100.0) / total)
             ))
             .toList();
     }
@@ -371,9 +360,7 @@ public class AnalyticsService {
     }
 
     private List<Execution> loadExecutions(UUID userId, UUID workspaceId, DateWindow window) {
-        if (workspaceId != null) {
-            workspaceService.requireOwnedWorkspace(workspaceId, userId);
-        }
+        workspaceService.verifyOptionalOwnedWorkspace(workspaceId, userId);
         return executionRepository.findForAnalytics(userId, workspaceId, window.from(), window.to());
     }
 
@@ -409,16 +396,25 @@ public class AnalyticsService {
         return new DateWindow(effectiveFrom, now);
     }
 
-    private long percentile(List<Long> sorted, double p) {
-        if (sorted.isEmpty()) return 0L;
-        int idx = (int) Math.ceil(p * sorted.size()) - 1;
-        return sorted.get(Math.max(0, Math.min(idx, sorted.size() - 1)));
-    }
-
-    private double round2(double val) {
-        return Math.round(val * 100.0) / 100.0;
+    private LatencyStats computeLatencyStats(List<Execution> list) {
+        if (list.isEmpty()) {
+            return new LatencyStats(0.0, 0L, 0L, 0L, 0L, 0L);
+        }
+        List<Long> sorted = list.stream().map(Execution::getResponseTimeMs).sorted().toList();
+        double avg = AppUtils.round2(sorted.stream().mapToLong(Long::longValue).average().orElse(0.0));
+        return new LatencyStats(
+            avg,
+            sorted.get(0),
+            sorted.get(sorted.size() - 1),
+            AppUtils.percentile(sorted, 0.50),
+            AppUtils.percentile(sorted, 0.95),
+            AppUtils.percentile(sorted, 0.99)
+        );
     }
 
     private record DateWindow(Instant from, Instant to) {
+    }
+
+    private record LatencyStats(double avg, long min, long max, long p50, long p95, long p99) {
     }
 }

@@ -22,6 +22,7 @@ import com.reqnox.request.entity.RequestParameter;
 import com.reqnox.request.repository.ApiRequestRepository;
 import com.reqnox.user.entity.User;
 import com.reqnox.user.service.UserService;
+import com.reqnox.util.AppUtils;
 import com.reqnox.util.CryptoService;
 import com.reqnox.workspace.entity.Workspace;
 import com.reqnox.workspace.service.WorkspaceService;
@@ -55,10 +56,10 @@ public class ApiRequestService {
         User owner = userService.findEntityById(userId);
         Workspace workspace = workspaceService.resolveWorkspaceOrPersonal(dto.workspaceId(), userId);
 
-        ApiCollection collection = null;
-        if (dto.collectionId() != null) {
-            collection = collectionRepository.findByIdAndOwnerId(dto.collectionId(), userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Collection not found"));
+        ApiCollection collection = dto.collectionId() != null
+            ? requireOwnedCollection(dto.collectionId(), userId, "Collection not found")
+            : null;
+        if (collection != null) {
             workspace = collection.getWorkspace();
         }
 
@@ -98,10 +99,8 @@ public class ApiRequestService {
         String search,
         Pageable pageable
     ) {
-        if (workspaceId != null) {
-            workspaceService.requireOwnedWorkspace(workspaceId, userId);
-        }
-        String normalizedSearch = (search == null || search.isBlank()) ? null : search.trim();
+        workspaceService.verifyOptionalOwnedWorkspace(workspaceId, userId);
+        String normalizedSearch = AppUtils.trimToNull(search);
         Page<ApiRequestResponse> page = apiRequestRepository
             .searchRequests(userId, workspaceId, collectionId, folderId, normalizedSearch, pageable)
             .map(this::toResponse);
@@ -121,8 +120,7 @@ public class ApiRequestService {
             entity.setCollection(null);
             entity.setFolder(null);
         } else if (dto.collectionId() != null) {
-            ApiCollection targetCollection = collectionRepository.findByIdAndOwnerId(dto.collectionId(), userId)
-                .orElseThrow(() -> new ResourceNotFoundException("Target collection not found"));
+            ApiCollection targetCollection = requireOwnedCollection(dto.collectionId(), userId, "Target collection not found");
             entity.setCollection(targetCollection);
             entity.setWorkspace(targetCollection.getWorkspace());
             entity.setFolder(resolveFolder(dto.folderId(), targetCollection));
@@ -130,24 +128,14 @@ public class ApiRequestService {
             entity.setFolder(resolveFolder(dto.folderId(), entity.getCollection()));
         }
 
-        if (dto.name() != null && !dto.name().isBlank()) {
-            entity.setName(dto.name().trim());
-        }
+        AppUtils.applyIfNotBlank(dto.name(), entity::setName);
         if (dto.description() != null) {
             entity.setDescription(dto.description().trim());
         }
-        if (dto.method() != null) {
-            entity.setMethod(dto.method());
-        }
-        if (dto.url() != null && !dto.url().isBlank()) {
-            entity.setUrl(dto.url().trim());
-        }
-        if (dto.bodyType() != null) {
-            entity.setBodyType(dto.bodyType());
-        }
-        if (dto.rawBody() != null) {
-            entity.setRawBody(dto.rawBody());
-        }
+        AppUtils.applyIfNotNull(dto.method(), entity::setMethod);
+        AppUtils.applyIfNotBlank(dto.url(), entity::setUrl);
+        AppUtils.applyIfNotNull(dto.bodyType(), entity::setBodyType);
+        AppUtils.applyIfNotNull(dto.rawBody(), entity::setRawBody);
         if (dto.authType() != null) {
             entity.setAuthType(dto.authType());
             if (dto.authType() == AuthType.NONE) {
@@ -157,12 +145,8 @@ public class ApiRequestService {
         if (dto.authConfig() != null) {
             entity.setAuthConfigEncrypted(encryptAuthConfig(entity.getAuthType(), dto.authConfig()));
         }
-        if (dto.timeoutMs() != null) {
-            entity.setTimeoutMs(dto.timeoutMs());
-        }
-        if (dto.followRedirects() != null) {
-            entity.setFollowRedirects(dto.followRedirects());
-        }
+        AppUtils.applyIfNotNull(dto.timeoutMs(), entity::setTimeoutMs);
+        AppUtils.applyIfNotNull(dto.followRedirects(), entity::setFollowRedirects);
         if (dto.headers() != null) {
             entity.getHeaders().clear();
             applyHeaders(entity, dto.headers());
@@ -204,12 +188,28 @@ public class ApiRequestService {
         return jsonMapper.readValue(json, RequestAuthConfigDto.class);
     }
 
+    public RequestAuthConfigDto decryptAuthConfigOrNull(String encrypted) {
+        if (encrypted == null || encrypted.isBlank()) {
+            return null;
+        }
+        try {
+            return jsonMapper.readValue(cryptoService.decrypt(encrypted), RequestAuthConfigDto.class);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
     public String encryptAuthConfig(AuthType authType, RequestAuthConfigDto config) {
         if (config == null || authType == null || authType == AuthType.NONE) {
             return null;
         }
         String json = jsonMapper.writeValueAsString(config);
         return cryptoService.encrypt(json);
+    }
+
+    private ApiCollection requireOwnedCollection(UUID collectionId, UUID userId, String message) {
+        return collectionRepository.findByIdAndOwnerId(collectionId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException(message));
     }
 
     private CollectionFolder resolveFolder(UUID folderId, ApiCollection collection) {

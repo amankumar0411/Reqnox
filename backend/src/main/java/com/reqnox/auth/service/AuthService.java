@@ -92,14 +92,7 @@ public class AuthService {
     public AuthSessionResult refresh(String rawRefreshToken) {
         RefreshTokenService.RotatedRefreshToken rotated = refreshTokenService.rotateRefreshToken(rawRefreshToken);
         User user = userService.findEntityWithRolesById(rotated.user().getId());
-        String accessToken = jwtService.generateAccessToken(user);
-        AuthResponse response = AuthResponse.bearer(
-            accessToken,
-            rotated.clientType() == ClientType.WEB ? null : rotated.refreshToken(),
-            jwtService.getAccessTokenExpirationSeconds(),
-            UserResponse.from(user)
-        );
-        return new AuthSessionResult(response, rotated.refreshToken(), rotated.clientType());
+        return buildSessionResult(user, rotated.refreshToken(), rotated.clientType());
     }
 
     public void logout(String rawRefreshToken) {
@@ -120,15 +113,19 @@ public class AuthService {
 
     private AuthSessionResult issueSession(User user, ClientType clientType) {
         ClientType effectiveType = clientType != null ? clientType : ClientType.EXTENSION;
-        String accessToken = jwtService.generateAccessToken(user);
         String rawRefreshToken = refreshTokenService.createRefreshToken(user, effectiveType);
+        return buildSessionResult(user, rawRefreshToken, effectiveType);
+    }
+
+    private AuthSessionResult buildSessionResult(User user, String rawRefreshToken, ClientType clientType) {
+        String accessToken = jwtService.generateAccessToken(user);
         AuthResponse response = AuthResponse.bearer(
             accessToken,
-            effectiveType == ClientType.WEB ? null : rawRefreshToken,
+            clientType == ClientType.WEB ? null : rawRefreshToken,
             jwtService.getAccessTokenExpirationSeconds(),
             UserResponse.from(user)
         );
-        return new AuthSessionResult(response, rawRefreshToken, effectiveType);
+        return new AuthSessionResult(response, rawRefreshToken, clientType);
     }
 
     public record AuthSessionResult(AuthResponse response, String rawRefreshToken, ClientType clientType) {

@@ -6,6 +6,7 @@ import com.reqnox.execution.dto.ExecutionHistoryDto;
 import com.reqnox.execution.entity.Execution;
 import com.reqnox.execution.entity.ExecutionType;
 import com.reqnox.execution.repository.ExecutionRepository;
+import com.reqnox.util.AppUtils;
 import com.reqnox.workspace.service.WorkspaceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -41,10 +42,8 @@ public class ExecutionHistoryService {
         String search,
         Pageable pageable
     ) {
-        if (workspaceId != null) {
-            workspaceService.requireOwnedWorkspace(workspaceId, userId);
-        }
-        String normalizedSearch = (search == null || search.isBlank()) ? null : search.trim();
+        workspaceService.verifyOptionalOwnedWorkspace(workspaceId, userId);
+        String normalizedSearch = AppUtils.trimToNull(search);
         Page<ExecutionHistoryDto> page = executionRepository.searchExecutions(
             userId, workspaceId, requestId, monitorId, executionType, statusCode, from, to, normalizedSearch, pageable
         ).map(e -> ExecutionHistoryDto.from(e, false));
@@ -53,23 +52,17 @@ public class ExecutionHistoryService {
 
     @Transactional(readOnly = true)
     public ExecutionHistoryDto getExecution(UUID executionId, UUID userId) {
-        Execution execution = executionRepository.findByIdAndOwnerId(executionId, userId)
-            .orElseThrow(() -> new ResourceNotFoundException("Execution record not found"));
-        return ExecutionHistoryDto.from(execution, true);
+        return ExecutionHistoryDto.from(requireOwnedExecution(executionId, userId), true);
     }
 
     @Transactional
     public void deleteExecution(UUID executionId, UUID userId) {
-        Execution execution = executionRepository.findByIdAndOwnerId(executionId, userId)
-            .orElseThrow(() -> new ResourceNotFoundException("Execution record not found"));
-        executionRepository.delete(execution);
+        executionRepository.delete(requireOwnedExecution(executionId, userId));
     }
 
     @Transactional
     public int clearHistory(UUID userId, UUID workspaceId) {
-        if (workspaceId != null) {
-            workspaceService.requireOwnedWorkspace(workspaceId, userId);
-        }
+        workspaceService.verifyOptionalOwnedWorkspace(workspaceId, userId);
         return executionRepository.deleteAllByOwnerAndOptionalWorkspace(userId, workspaceId);
     }
 
@@ -85,10 +78,8 @@ public class ExecutionHistoryService {
         Instant to,
         String search
     ) {
-        if (workspaceId != null) {
-            workspaceService.requireOwnedWorkspace(workspaceId, userId);
-        }
-        String normalizedSearch = (search == null || search.isBlank()) ? null : search.trim();
+        workspaceService.verifyOptionalOwnedWorkspace(workspaceId, userId);
+        String normalizedSearch = AppUtils.trimToNull(search);
         List<Execution> rows = executionRepository.searchExecutions(
             userId, workspaceId, requestId, monitorId, executionType, statusCode, from, to, normalizedSearch,
             PageRequest.of(0, 5000)
@@ -111,6 +102,11 @@ public class ExecutionHistoryService {
                 .append('\n');
         }
         return csv.toString();
+    }
+
+    private Execution requireOwnedExecution(UUID executionId, UUID userId) {
+        return executionRepository.findByIdAndOwnerId(executionId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("Execution record not found"));
     }
 
     private String csvEscape(String value) {

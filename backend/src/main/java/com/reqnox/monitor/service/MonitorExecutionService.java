@@ -15,7 +15,7 @@ import com.reqnox.request.dto.AssertionDto;
 import com.reqnox.request.dto.KeyValueDto;
 import com.reqnox.request.dto.RequestAuthConfigDto;
 import com.reqnox.request.entity.AssertionType;
-import com.reqnox.util.CryptoService;
+import com.reqnox.request.service.ApiRequestService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -42,7 +42,7 @@ public class MonitorExecutionService {
     private final MonitorRepository monitorRepository;
     private final HttpExecutionService httpExecutionService;
     private final IncidentService incidentService;
-    private final CryptoService cryptoService;
+    private final ApiRequestService apiRequestService;
     private final JsonMapper jsonMapper;
     private final ApplicationEventPublisher eventPublisher;
 
@@ -164,20 +164,15 @@ public class MonitorExecutionService {
                 monitor.setLastStatusChangeAt(now);
                 incidentService.resolveForMonitorRecovery(monitor);
                 if (monitor.isNotifyOnRecovery()) {
-                    eventPublisher.publishEvent(new MonitoringAlertEvent(
-                        monitor.getOwner().getId(),
-                        monitor.getWorkspace().getId(),
-                        monitor.getId(),
-                        monitor.getName(),
-                        monitor.getUrl(),
-                        null,
+                    publishMonitorAlert(
+                        monitor,
                         AlertEventType.MONITOR_RECOVERED,
                         "[RECOVERED] " + monitor.getName() + " is back UP",
                         "Monitor passed recovery threshold (" + response.statusCode() + ", " + response.responseTimeMs() + "ms).",
                         response.statusCode(),
                         response.responseTimeMs(),
                         now
-                    ));
+                    );
                 }
             }
         } else {
@@ -187,40 +182,30 @@ public class MonitorExecutionService {
                 monitor.setLastStatusChangeAt(now);
             }
             if (slowResponse && monitor.isNotifyOnSlowResponse()) {
-                eventPublisher.publishEvent(new MonitoringAlertEvent(
-                    monitor.getOwner().getId(),
-                    monitor.getWorkspace().getId(),
-                    monitor.getId(),
-                    monitor.getName(),
-                    monitor.getUrl(),
-                    null,
+                publishMonitorAlert(
+                    monitor,
                     AlertEventType.SLOW_RESPONSE,
                     "[SLOW RESPONSE] " + monitor.getName(),
                     "Response time " + response.responseTimeMs() + "ms exceeded threshold " + monitor.getMaxResponseTimeMs() + "ms.",
                     response.statusCode(),
                     response.responseTimeMs(),
                     now
-                ));
+                );
             }
         }
 
         if (monitor.isCheckSslExpiry() && response.sslCertificateExpiresAt() != null) {
             Instant warningThreshold = now.plus(monitor.getSslExpiryWarningDays(), ChronoUnit.DAYS);
             if (response.sslCertificateExpiresAt().isBefore(warningThreshold)) {
-                eventPublisher.publishEvent(new MonitoringAlertEvent(
-                    monitor.getOwner().getId(),
-                    monitor.getWorkspace().getId(),
-                    monitor.getId(),
-                    monitor.getName(),
-                    monitor.getUrl(),
-                    null,
+                publishMonitorAlert(
+                    monitor,
                     AlertEventType.SSL_EXPIRY_WARNING,
                     "[SSL EXPIRY WARNING] " + monitor.getName(),
                     "TLS certificate expires at " + response.sslCertificateExpiresAt(),
                     response.statusCode(),
                     response.responseTimeMs(),
                     now
-                ));
+                );
             }
         }
     }
@@ -245,20 +230,15 @@ public class MonitorExecutionService {
             incidentService.openOrIncrementForMonitor(monitor, errorDescription, IncidentSeverity.HIGH);
 
             if (newlyDown && monitor.isNotifyOnDown()) {
-                eventPublisher.publishEvent(new MonitoringAlertEvent(
-                    monitor.getOwner().getId(),
-                    monitor.getWorkspace().getId(),
-                    monitor.getId(),
-                    monitor.getName(),
-                    monitor.getUrl(),
-                    null,
+                publishMonitorAlert(
+                    monitor,
                     AlertEventType.MONITOR_DOWN,
                     "[DOWN] " + monitor.getName() + " failed",
                     errorDescription,
                     statusCode,
                     responseTimeMs,
                     now
-                ));
+                );
             }
         } else if (previousStatus != MonitorStatus.DOWN) {
             monitor.setStatus(MonitorStatus.DEGRADED);
@@ -270,7 +250,7 @@ public class MonitorExecutionService {
 
     private ExecuteRequestDto buildMonitorRequest(Monitor monitor) {
         List<KeyValueDto> headers = deserializeHeaders(monitor.getHeadersJson());
-        RequestAuthConfigDto authConfig = decryptAuthConfig(monitor.getAuthConfigEncrypted());
+        RequestAuthConfigDto authConfig = apiRequestService.decryptAuthConfigOrNull(monitor.getAuthConfigEncrypted());
         List<AssertionDto> assertions = List.of(
             new AssertionDto(AssertionType.STATUS_CODE, null, String.valueOf(monitor.getExpectedStatusCode()), true)
         );
@@ -305,16 +285,29 @@ public class MonitorExecutionService {
         }
     }
 
-    private RequestAuthConfigDto decryptAuthConfig(String encrypted) {
-        if (encrypted == null || encrypted.isBlank()) {
-            return null;
-        }
-        try {
-            String json = cryptoService.decrypt(encrypted);
-            return jsonMapper.readValue(json, RequestAuthConfigDto.class);
-        } catch (Exception ex) {
-            return null;
-        }
+    private void publishMonitorAlert(
+        Monitor monitor,
+        AlertEventType eventType,
+        String subject,
+        String summary,
+        Integer statusCode,
+        Long responseTimeMs,
+        Instant now
+    ) {
+        eventPublisher.publishEvent(new MonitoringAlertEvent(
+            monitor.getOwner().getId(),
+            monitor.getWorkspace().getId(),
+            monitor.getId(),
+            monitor.getName(),
+            monitor.getUrl(),
+            null,
+            eventType,
+            subject,
+            summary,
+            statusCode,
+            responseTimeMs,
+            now
+        ));
     }
 
     private void sleepBackoff(int attempt) {

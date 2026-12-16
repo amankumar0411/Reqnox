@@ -1,6 +1,7 @@
 import React from 'react';
 import { useExtension } from '../shared/state/ExtensionContext';
 import type { SidePanelTab } from '../shared/types/api';
+import { navigateExtensionTab } from '../shared/utils/urlRouting';
 import { Icon, type IconName } from './Icon';
 
 interface BottomNavProps {
@@ -30,25 +31,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({
   const currentTab = popupActiveTab ?? activeTab;
 
   const handleClick = (tab: Exclude<SidePanelTab, 'auth'>) => {
-    if (compact) {
-      if (tab === 'runner') {
-        onSelectTab?.('runner');
-        return;
-      }
-      void openSidePanel(tab, true).then((opened) => {
-        if (!opened) {
-          onSelectTab?.(tab);
-        } else {
-          window.close();
-        }
-      });
+    if (compact && tab === 'runner') {
+      onSelectTab?.('runner');
       return;
     }
-    if (onSelectTab) {
-      onSelectTab(tab);
-      return;
-    }
-    void setActiveTab(tab);
+    navigateExtensionTab(tab, compact, openSidePanel, onSelectTab, setActiveTab);
   };
 
   return (
