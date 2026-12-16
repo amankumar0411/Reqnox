@@ -21,11 +21,50 @@ function countFolderRequests(folder: CollectionFolderTreeDto): number {
   );
 }
 
+const RequestRow: React.FC<{
+  req: ApiRequestResponse;
+  onLoad: (req: ApiRequestResponse) => void;
+  onRun: (req: ApiRequestResponse) => void;
+}> = ({ req, onLoad, onRun }) => (
+  <div className="p-2 flex items-center justify-between gap-2">
+    <div className="flex items-start gap-2 min-w-0">
+      <span
+        className={`font-mono text-eyebrow-mono px-1.5 py-0.5 rounded-sm shrink-0 ${methodBadgeClass(
+          req.method
+        )}`}
+      >
+        {methodShortLabel(req.method)}
+      </span>
+      <div className="min-w-0">
+        <div className="font-label text-label-md text-on-surface truncate">{req.name}</div>
+        <div className="font-mono text-mono-sm text-muted-taupe truncate">{req.url}</div>
+      </div>
+    </div>
+    <div className="flex items-center gap-1 shrink-0">
+      <button
+        type="button"
+        onClick={() => onLoad(req)}
+        className="rounded-full bg-surface-container-lowest hover:bg-surface border border-outline-pill px-2 py-0.5 font-label text-label-sm text-on-surface transition-colors"
+      >
+        Load
+      </button>
+      <button
+        type="button"
+        onClick={() => onRun(req)}
+        className="rounded-full bg-primary hover:bg-crimson-scarlet px-2 py-0.5 font-label text-label-sm text-on-primary transition-colors"
+      >
+        Run
+      </button>
+    </div>
+  </div>
+);
+
 const FolderTreeSection: React.FC<{
   folder: CollectionFolderTreeDto;
   query: string;
-  onSelectRequest: (req: ApiRequestResponse) => void;
-}> = ({ folder, query, onSelectRequest }) => {
+  onLoad: (req: ApiRequestResponse) => void;
+  onRun: (req: ApiRequestResponse) => void;
+}> = ({ folder, query, onLoad, onRun }) => {
   const [open, setOpen] = useState(true);
   const matchingRequests = useMemo(
     () => filterRequests(folder.requests, query),
@@ -35,45 +74,33 @@ const FolderTreeSection: React.FC<{
   const visibleRequests = folderMatches ? folder.requests : matchingRequests;
 
   return (
-    <div className="pl-sm border-l border-outline-variant flex flex-col gap-xs mt-xs">
+    <div className="pl-2.5 ml-2 border-l border-outline flex flex-col gap-1.5 mt-1">
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-xs py-xs text-on-surface-variant hover:text-on-surface text-left"
+        className="flex items-center gap-1.5 text-muted-taupe hover:text-on-surface text-left"
       >
-        <Icon name={open ? 'folder_open' : 'folder'} className="w-3.5 h-3.5" />
-        <span className="font-label text-label-sm truncate">{folder.name}</span>
+        <Icon name="subdirectory_arrow_right" className="w-3.5 h-3.5" />
+        <span className="font-label text-label-sm text-on-surface truncate">{folder.name}</span>
       </button>
 
       {open && (
         <>
-          {visibleRequests.map((req) => (
-            <button
-              key={req.id}
-              type="button"
-              onClick={() => onSelectRequest(req)}
-              className="w-full flex items-center justify-between gap-sm px-sm py-sm rounded-sm bg-surface-container-lowest border border-outline-variant hover:border-accent-cyan transition-colors duration-state-change text-left"
-            >
-              <div className="flex items-center gap-sm min-w-0">
-                <span
-                  className={`shrink-0 px-xs py-xs rounded-xs font-mono text-mono-sm ${methodBadgeClass(
-                    req.method
-                  )}`}
-                >
-                  {methodShortLabel(req.method)}
-                </span>
-                <span className="font-body text-body-sm text-on-surface truncate">{req.name}</span>
-              </div>
-              <Icon name="arrow_forward" className="w-3.5 h-3.5 text-outline shrink-0" />
-            </button>
-          ))}
+          {visibleRequests.length > 0 && (
+            <div className="flex flex-col divide-y divide-outline border border-outline rounded bg-surface-container-low">
+              {visibleRequests.map((req) => (
+                <RequestRow key={req.id} req={req} onLoad={onLoad} onRun={onRun} />
+              ))}
+            </div>
+          )}
 
           {folder.folders.map((sub) => (
             <FolderTreeSection
               key={sub.id}
               folder={sub}
               query={query}
-              onSelectRequest={onSelectRequest}
+              onLoad={onLoad}
+              onRun={onRun}
             />
           ))}
         </>
@@ -88,15 +115,17 @@ interface CollectionsScreenProps {
 
 export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ onOpenRunner }) => {
   const {
-    isAuthenticated,
     collections,
     collectionDetails,
     rootRequests,
     loadCollectionDetail,
     createCollection,
+    deleteCollection,
+    importPostmanCollection,
+    exportCollection,
     searchWorkspaceRequests,
     openSavedRequestInRunner,
-    setActiveTab,
+    executeCurrentDraft,
     syncing,
     syncAll,
   } = useExtension();
@@ -105,15 +134,16 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ onOpenRunn
   const [searchHits, setSearchHits] = useState<ApiRequestResponse[] | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [loadingCol, setLoadingCol] = useState<Record<string, boolean>>({});
-  const [showNewForm, setShowNewForm] = useState(false);
+  const [sheetMode, setSheetMode] = useState<'none' | 'new' | 'import'>('none');
   const [newName, setNewName] = useState('');
-  const [creating, setCreating] = useState(false);
+  const [importJsonText, setImportJsonText] = useState('');
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const normalizedQuery = search.trim().toLowerCase();
 
   useEffect(() => {
-    if (!isAuthenticated || !normalizedQuery) {
+    if (!normalizedQuery) {
       setSearchHits(null);
       return;
     }
@@ -123,7 +153,7 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ onOpenRunn
         .catch(() => setSearchHits(null));
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [isAuthenticated, normalizedQuery, searchWorkspaceRequests]);
+  }, [normalizedQuery, searchWorkspaceRequests]);
 
   const filteredCollections = useMemo(() => {
     if (!normalizedQuery) return collections;
@@ -150,9 +180,15 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ onOpenRunn
     [rootRequests, normalizedQuery]
   );
 
-  const handleSelectRequest = async (req: ApiRequestResponse) => {
+  const handleLoadRequest = async (req: ApiRequestResponse) => {
     await openSavedRequestInRunner(req, 'runner');
     onOpenRunner?.();
+  };
+
+  const handleRunRequest = async (req: ApiRequestResponse) => {
+    await openSavedRequestInRunner(req, 'runner');
+    onOpenRunner?.();
+    await executeCurrentDraft();
   };
 
   const toggleCollection = async (collectionId: string) => {
@@ -171,271 +207,315 @@ export const CollectionsScreen: React.FC<CollectionsScreenProps> = ({ onOpenRunn
     }
   };
 
-  const handleCreateCollection = async (e: React.FormEvent) => {
+  const handleCreateOrImport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) return;
-    setCreating(true);
+    setBusy(true);
     setError(null);
     try {
-      const created = await createCollection(newName.trim());
-      setNewName('');
-      setShowNewForm(false);
-      setExpanded((prev) => ({ ...prev, [created.id]: true }));
-      await loadCollectionDetail(created.id);
+      if (sheetMode === 'new') {
+        if (!newName.trim()) return;
+        const created = await createCollection(newName.trim());
+        setNewName('');
+        setSheetMode('none');
+        setExpanded((prev) => ({ ...prev, [created.id]: true }));
+        await loadCollectionDetail(created.id);
+      } else if (sheetMode === 'import') {
+        const parsed = JSON.parse(importJsonText);
+        const imported = await importPostmanCollection(parsed);
+        setImportJsonText('');
+        setSheetMode('none');
+        setExpanded((prev) => ({ ...prev, [imported.id]: true }));
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create collection');
+      setError(err instanceof Error ? err.message : 'Operation failed');
     } finally {
-      setCreating(false);
+      setBusy(false);
     }
   };
 
-  if (!isAuthenticated) {
-    return (
-      <main className="flex-1 flex flex-col items-center justify-center gap-md p-lg text-center">
-        <Icon name="cloud_off" className="w-9 h-9 text-accent-cyan" />
-        <h1 className="font-headline text-headline-md text-on-surface">
-          Sign In to Sync Collections
-        </h1>
-        <p className="font-body text-body-md text-on-surface-variant max-w-xs">
-          Connect your Reqnox account to browse workspace collections, nested folders, and saved API requests.
-        </p>
-        <button
-          type="button"
-          onClick={() => void setActiveTab('auth')}
-          className="px-md py-sm rounded-sm bg-primary-container text-on-primary-container font-label text-label-lg"
-        >
-          Go to Sign In &amp; Sync
-        </button>
-      </main>
-    );
-  }
+  const handleExport = async (id: string, name: string) => {
+    try {
+      const json = await exportCollection(id);
+      const blob = new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${name.toLowerCase().replace(/\s+/g, '-')}.postman_collection.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Export failed');
+    }
+  };
 
   return (
-    <main className="flex-1 flex flex-col gap-md p-md min-w-0">
-      <div className="flex items-center justify-between gap-sm">
-        <h1 className="font-headline text-headline-md text-on-surface">Synced Collections</h1>
-        <div className="flex items-center gap-sm">
+    <main className="flex-1 p-3 flex flex-col gap-3 min-w-0">
+      {/* 1. Editorial Header Row */}
+      <div className="flex items-end justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 mb-0.5">
+            <span className="font-mono text-eyebrow-mono uppercase text-crimson-scarlet tabular-nums">
+              02
+            </span>
+            <span className="font-mono text-eyebrow-mono uppercase text-muted-taupe">
+              · COLLECTIONS VAULT
+            </span>
+          </div>
+          <h1 className="font-headline text-headline-md text-on-surface">
+            Collections &amp; Requests
+          </h1>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => void syncAll()}
-            disabled={syncing}
-            className="font-mono text-mono-sm text-secondary flex items-center gap-xs hover:text-accent-cyan"
+            onClick={() => setSheetMode((m) => (m === 'new' ? 'none' : 'new'))}
+            className="inline-flex items-center justify-center rounded-full bg-primary hover:bg-primary-hover text-on-primary px-3 py-1.5 font-label text-label-sm transition-colors"
           >
-            <span className="w-sm h-sm rounded-full bg-secondary" aria-hidden="true" />
-            <span>{syncing ? 'Syncing...' : 'Cloud Synced'}</span>
+            + New
           </button>
           <button
             type="button"
-            onClick={() => setShowNewForm((v) => !v)}
-            className="inline-flex items-center gap-xs px-sm py-xs rounded-xs bg-surface-container border border-outline-variant text-accent-cyan font-label text-label-sm hover:border-accent-cyan"
+            onClick={() => setSheetMode((m) => (m === 'import' ? 'none' : 'import'))}
+            className="inline-flex items-center justify-center rounded-full bg-surface-container-lowest hover:bg-surface-container-low text-on-surface border border-outline-pill px-2.5 py-1.5 font-label text-label-sm transition-colors"
           >
-            <Icon name="add" className="w-3.5 h-3.5" />
-            <span>New</span>
+            Import v2.1
           </button>
         </div>
       </div>
 
       {error && (
-        <div className="px-sm py-xs rounded-xs bg-error-container/50 border border-error text-on-error-container font-body text-body-sm">
+        <div className="px-3 py-2 rounded-sm bg-crimson-tint border border-crimson-scarlet/35 text-on-crimson-tint font-body text-body-sm">
           {error}
         </div>
       )}
 
-      {showNewForm && (
-        <form
-          onSubmit={(e) => void handleCreateCollection(e)}
-          className="p-sm rounded bg-surface-container-low border border-accent-cyan flex items-center gap-xs"
-        >
-          <input
-            type="text"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="Collection name (e.g. Payments Core)"
-            className="flex-1 min-w-0 px-sm py-xs rounded-xs bg-surface-container-lowest border border-outline-variant text-on-surface font-body text-body-sm"
-          />
-          <button
-            type="submit"
-            disabled={creating || !newName.trim()}
-            className="px-sm py-xs rounded-xs bg-primary-container text-on-primary-container font-label text-label-sm"
-          >
-            {creating ? '...' : 'Create'}
-          </button>
-        </form>
-      )}
-
-      {/* Instant Search Bar */}
-      <label className="flex flex-col gap-xs w-full">
-        <span className="sr-only font-label text-label-sm">Search collections</span>
-        <div className="relative flex items-center w-full">
-          <Icon name="search" className="w-4 h-4 text-outline absolute left-sm pointer-events-none" />
+      {/* 2. Search Pill Bar */}
+      <div className="flex items-center gap-1.5">
+        <label className="relative flex-1 min-w-0 flex items-center">
+          <Icon name="search" className="w-4 h-4 text-muted-taupe absolute left-3 pointer-events-none" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter endpoints, folders, methods..."
-            className="w-full pl-xl pr-sm py-sm rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant font-body text-body-md placeholder:text-outline focus:outline-none focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan"
+            placeholder="Filter collections, folders, or URLs..."
+            className="w-full rounded-full bg-surface-container-lowest border border-outline pl-9 pr-3 py-1.5 text-body-sm text-on-surface placeholder:text-muted-taupe focus:outline-none focus:border-apricot-conduit"
           />
-        </div>
-      </label>
+        </label>
+        <button
+          type="button"
+          onClick={() => void syncAll()}
+          disabled={syncing}
+          className="inline-flex items-center gap-1 rounded-full bg-surface-container-lowest hover:bg-surface-container-low border border-outline-pill px-2.5 py-1.5 font-label text-label-sm text-on-surface shrink-0"
+        >
+          <Icon name="sync" className="w-3.5 h-3.5 text-status-up" />
+          <span>{syncing ? '...' : 'Sync'}</span>
+        </button>
+      </div>
 
-      {/* Server-matched search results when collections are collapsed */}
-      {normalizedQuery && searchHits && searchHits.length > 0 && (
-        <section aria-label="Search results" className="flex flex-col gap-xs">
-          <span className="font-label text-label-sm text-on-surface-variant">
-            Matching Endpoints ({searchHits.length})
-          </span>
-          {searchHits.slice(0, 8).map((req) => (
+      {/* Inline New Collection / Postman v2.1 Import Sheet */}
+      {sheetMode !== 'none' && (
+        <form
+          onSubmit={(e) => void handleCreateOrImport(e)}
+          className="bg-surface-container-lowest border border-outline border-t-2 border-t-apricot-conduit rounded-md p-3 flex flex-col gap-2"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-eyebrow-mono uppercase text-crimson-scarlet">
+              {sheetMode === 'new' ? 'NEW COLLECTION' : 'IMPORT POSTMAN v2.1'}
+            </span>
             <button
-              key={req.id}
               type="button"
-              onClick={() => void handleSelectRequest(req)}
-              className="w-full flex items-center justify-between gap-sm px-sm py-sm rounded-sm bg-surface-container-lowest border border-outline-variant hover:border-accent-cyan transition-colors duration-state-change text-left"
+              onClick={() => setSheetMode('none')}
+              className="text-muted-taupe hover:text-on-surface"
             >
-              <div className="flex items-center gap-sm min-w-0">
-                <span
-                  className={`shrink-0 px-xs py-xs rounded-xs font-mono text-mono-sm ${methodBadgeClass(
-                    req.method
-                  )}`}
-                >
-                  {methodShortLabel(req.method)}
-                </span>
-                <span className="font-body text-body-sm text-on-surface truncate">{req.name}</span>
-              </div>
-              <Icon name="arrow_forward" className="w-3.5 h-3.5 text-outline shrink-0" />
+              <Icon name="close" className="w-4 h-4" />
             </button>
-          ))}
+          </div>
+          {sheetMode === 'new' ? (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                required
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="Collection name (e.g. Core Billing API)"
+                className="flex-1 min-w-0 rounded-full bg-surface-container-low border border-outline px-3 py-1.5 text-body-sm"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-full bg-primary text-on-primary px-3 py-1.5 font-label text-label-sm"
+              >
+                {busy ? '...' : 'Create'}
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <textarea
+                rows={4}
+                required
+                value={importJsonText}
+                onChange={(e) => setImportJsonText(e.target.value)}
+                placeholder='{"info": {"name": "..."}, "item": [...]}'
+                className="w-full rounded-sm bg-surface-container-low border border-outline p-2 font-mono text-mono-sm"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className="self-end rounded-full bg-primary text-on-primary px-3 py-1.5 font-label text-label-sm"
+              >
+                {busy ? 'Importing...' : 'Import JSON'}
+              </button>
+            </div>
+          )}
+        </form>
+      )}
+
+      {/* Search Hits Across Collapsed Collections */}
+      {normalizedQuery && searchHits && searchHits.length > 0 && (
+        <section className="flex flex-col gap-1.5">
+          <span className="font-mono text-eyebrow-mono uppercase text-muted-taupe">
+            MATCHING ENDPOINTS ({searchHits.length})
+          </span>
+          <div className="flex flex-col divide-y divide-outline border border-outline rounded-md bg-surface-container-lowest overflow-hidden">
+            {searchHits.slice(0, 8).map((req) => (
+              <RequestRow
+                key={req.id}
+                req={req}
+                onLoad={(r) => void handleLoadRequest(r)}
+                onRun={(r) => void handleRunRequest(r)}
+              />
+            ))}
+          </div>
         </section>
       )}
 
-      {/* Collection Tree */}
-      <section aria-label="Collection tree" className="flex flex-col gap-sm">
+      {/* 3. Collapsible Collection Tree Cards */}
+      <div className="flex flex-col gap-2.5">
         {filteredCollections.length === 0 && filteredRootRequests.length === 0 ? (
-          <div className="p-md rounded bg-surface-container-low border border-outline-variant text-center font-body text-body-sm text-on-surface-variant">
-            No collections match your filter. Save a request or create a new collection.
+          <div className="p-4 rounded-md bg-surface-container-lowest border border-outline text-center font-body text-body-sm text-muted-taupe">
+            No collections match your filter. Create a collection or save a request from Runner.
           </div>
         ) : (
-          <>
-            {filteredCollections.map((col) => {
-              const isOpen = Boolean(expanded[col.id]);
-              const detail = collectionDetails[col.id];
-              const isLoading = Boolean(loadingCol[col.id]);
-              const totalRequests = detail
-                ? detail.requests.length +
-                  detail.folders.reduce((sum, f) => sum + countFolderRequests(f), 0)
-                : null;
+          filteredCollections.map((col) => {
+            const isOpen = Boolean(expanded[col.id]);
+            const detail = collectionDetails[col.id];
+            const isLoading = Boolean(loadingCol[col.id]);
+            const totalRequests = detail
+              ? detail.requests.length +
+                detail.folders.reduce((sum, f) => sum + countFolderRequests(f), 0)
+              : null;
 
-              return (
-                <div
-                  key={col.id}
-                  className="rounded bg-surface-container-low border border-outline-variant overflow-hidden"
-                >
+            return (
+              <section
+                key={col.id}
+                className={`bg-surface-container-lowest border rounded-md p-3 flex flex-col gap-2.5 transition-colors ${
+                  isOpen ? 'border-apricot-conduit' : 'border-outline'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
                     onClick={() => void toggleCollection(col.id)}
-                    className="w-full px-md py-sm flex items-center justify-between bg-surface-container hover:bg-surface-container-high transition-colors duration-state-change"
+                    aria-expanded={isOpen}
+                    className="flex items-center gap-2 min-w-0 text-left flex-1"
                   >
-                    <div className="flex items-center gap-sm min-w-0">
-                      <Icon
-                        name={isOpen ? 'expand_more' : 'chevron_right'}
-                        className={`w-4 h-4 ${
-                          isOpen ? 'text-accent-cyan' : 'text-on-surface-variant'
-                        }`}
-                      />
-                      <span className="font-title text-title-sm text-on-surface truncate">
-                        {col.name}
-                      </span>
-                    </div>
-                    <span className="font-mono text-mono-sm text-outline tabular-nums">
+                    <Icon
+                      name={isOpen ? 'folder_open' : 'folder'}
+                      className={`w-4 h-4 shrink-0 ${
+                        isOpen ? 'text-apricot-conduit' : 'text-muted-taupe'
+                      }`}
+                    />
+                    <span className="font-title text-title-sm text-on-surface truncate">{col.name}</span>
+                    <span className="font-mono text-eyebrow-mono px-1.5 py-0.5 rounded-full bg-surface-container-low border border-outline text-muted-taupe tabular-nums shrink-0">
                       {totalRequests !== null ? totalRequests : '•'}
                     </span>
                   </button>
 
-                  {isOpen && (
-                    <div className="p-sm flex flex-col gap-xs">
-                      {isLoading && (
-                        <div className="px-sm py-xs font-mono text-mono-sm text-outline">
-                          Loading endpoints...
-                        </div>
-                      )}
-
-                      {detail &&
-                        filterRequests(detail.requests, normalizedQuery).map((req) => (
-                          <button
-                            key={req.id}
-                            type="button"
-                            onClick={() => void handleSelectRequest(req)}
-                            className="w-full flex items-center justify-between gap-sm px-sm py-sm rounded-sm bg-surface-container-lowest border border-outline-variant hover:border-accent-cyan transition-colors duration-state-change text-left"
-                          >
-                            <div className="flex items-center gap-sm min-w-0">
-                              <span
-                                className={`shrink-0 px-xs py-xs rounded-xs font-mono text-mono-sm ${methodBadgeClass(
-                                  req.method
-                                )}`}
-                              >
-                                {methodShortLabel(req.method)}
-                              </span>
-                              <span className="font-body text-body-sm text-on-surface truncate">
-                                {req.name}
-                              </span>
-                            </div>
-                            <Icon name="arrow_forward" className="w-3.5 h-3.5 text-outline shrink-0" />
-                          </button>
-                        ))}
-
-                      {detail?.folders.map((folder) => (
-                        <FolderTreeSection
-                          key={folder.id}
-                          folder={folder}
-                          query={normalizedQuery}
-                          onSelectRequest={(req) => void handleSelectRequest(req)}
-                        />
-                      ))}
-
-                      {detail &&
-                        detail.requests.length === 0 &&
-                        detail.folders.length === 0 && (
-                          <div className="px-sm py-xs font-body text-body-sm text-outline">
-                            Empty collection — use &ldquo;Save to Collection&rdquo; in Runner.
-                          </div>
-                        )}
-                    </div>
-                  )}
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleExport(col.id, col.name)}
+                      aria-label={`Export ${col.name} JSON`}
+                      className="w-7 h-7 rounded-full hover:bg-surface-container-low inline-flex items-center justify-center text-muted-taupe hover:text-on-surface"
+                    >
+                      <Icon name="download" className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void deleteCollection(col.id)}
+                      aria-label={`Delete ${col.name}`}
+                      className="w-7 h-7 rounded-full hover:bg-crimson-tint inline-flex items-center justify-center text-muted-taupe hover:text-crimson-scarlet"
+                    >
+                      <Icon name="delete" className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-              );
-            })}
 
-            {filteredRootRequests.length > 0 && (
-              <div className="rounded bg-surface-container-low border border-outline-variant p-sm flex flex-col gap-xs">
-                <span className="px-xs font-label text-label-sm text-on-surface-variant">
-                  Workspace Root Requests ({filteredRootRequests.length})
-                </span>
-                {filteredRootRequests.map((req) => (
-                  <button
-                    key={req.id}
-                    type="button"
-                    onClick={() => void handleSelectRequest(req)}
-                    className="w-full flex items-center justify-between gap-sm px-sm py-sm rounded-sm bg-surface-container-lowest border border-outline-variant hover:border-accent-cyan transition-colors duration-state-change text-left"
-                  >
-                    <div className="flex items-center gap-sm min-w-0">
-                      <span
-                        className={`shrink-0 px-xs py-xs rounded-xs font-mono text-mono-sm ${methodBadgeClass(
-                          req.method
-                        )}`}
-                      >
-                        {methodShortLabel(req.method)}
+                {isOpen && (
+                  <div className="pl-2.5 ml-2 border-l border-outline flex flex-col gap-2">
+                    {isLoading && (
+                      <span className="font-mono text-mono-sm text-muted-taupe">Loading tree...</span>
+                    )}
+
+                    {detail && filterRequests(detail.requests, normalizedQuery).length > 0 && (
+                      <div className="flex flex-col divide-y divide-outline border border-outline rounded bg-surface-container-low">
+                        {filterRequests(detail.requests, normalizedQuery).map((req) => (
+                          <RequestRow
+                            key={req.id}
+                            req={req}
+                            onLoad={(r) => void handleLoadRequest(r)}
+                            onRun={(r) => void handleRunRequest(r)}
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    {detail?.folders.map((folder) => (
+                      <FolderTreeSection
+                        key={folder.id}
+                        folder={folder}
+                        query={normalizedQuery}
+                        onLoad={(r) => void handleLoadRequest(r)}
+                        onRun={(r) => void handleRunRequest(r)}
+                      />
+                    ))}
+
+                    {detail && detail.requests.length === 0 && detail.folders.length === 0 && (
+                      <span className="font-body text-body-sm text-muted-taupe">
+                        Empty collection — save requests here from Runner.
                       </span>
-                      <span className="font-body text-body-sm text-on-surface truncate">
-                        {req.name}
-                      </span>
-                    </div>
-                    <Icon name="arrow_forward" className="w-3.5 h-3.5 text-outline shrink-0" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </>
+                    )}
+                  </div>
+                )}
+              </section>
+            );
+          })
         )}
-      </section>
+
+        {filteredRootRequests.length > 0 && (
+          <section className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="font-mono text-eyebrow-mono uppercase text-muted-taupe">
+                STANDALONE SAVED
+              </span>
+              <span className="font-mono text-eyebrow-mono text-muted-taupe tabular-nums">
+                {filteredRootRequests.length}
+              </span>
+            </div>
+            <div className="bg-surface-container-lowest border border-outline rounded-md divide-y divide-outline overflow-hidden">
+              {filteredRootRequests.map((req) => (
+                <RequestRow
+                  key={req.id}
+                  req={req}
+                  onLoad={(r) => void handleLoadRequest(r)}
+                  onRun={(r) => void handleRunRequest(r)}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+      </div>
     </main>
   );
 };

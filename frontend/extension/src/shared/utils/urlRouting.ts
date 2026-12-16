@@ -303,29 +303,29 @@ export function methodBadgeClass(method: HttpMethod): string {
   switch (method) {
     case 'GET':
     case 'HEAD':
-      return 'bg-secondary-container text-on-secondary-container';
+      return 'bg-status-up-bg text-on-status-up-bg';
     case 'POST':
-      return 'bg-warning-container text-on-warning-container';
+      return 'bg-apricot-tint text-on-apricot-tint';
     case 'PUT':
     case 'PATCH':
-      return 'bg-info-container text-on-info-container';
+      return 'bg-status-degraded-bg text-on-status-degraded-bg';
     case 'DELETE':
-      return 'bg-error-container text-on-error-container';
+      return 'bg-crimson-tint text-on-crimson-tint';
     case 'OPTIONS':
-      return 'bg-surface-container-high text-on-surface-variant';
+      return 'bg-surface-container-low border border-outline text-muted-taupe';
   }
 }
 
 export function statusBadgeClass(statusCode: number | null | undefined): string {
-  if (!statusCode) return 'bg-error-container text-on-error-container';
+  if (!statusCode) return 'bg-crimson-tint text-on-crimson-tint';
   if (statusCode >= 200 && statusCode < 300) {
-    return 'bg-secondary-container text-on-secondary-container';
+    return 'bg-status-up-bg text-on-status-up-bg';
   }
   if (statusCode >= 300 && statusCode < 400) {
-    return 'bg-info-container text-on-info-container';
+    return 'bg-blue-50 text-status-redirect';
   }
   if (statusCode >= 400 && statusCode < 500) {
-    return 'bg-warning-container text-on-warning-container';
+    return 'bg-status-degraded-bg text-on-status-degraded-bg';
   }
-  return 'bg-error-container text-on-error-container';
+  return 'bg-crimson-tint text-on-crimson-tint';
 }

@@ -11,14 +11,14 @@ interface BottomNavProps {
 
 const NAV_ITEMS: Array<{
   id: Exclude<SidePanelTab, 'auth'>;
+  index: string;
   label: string;
-  compactLabel: string;
   icon: IconName;
 }> = [
-  { id: 'runner', label: 'Runner', compactLabel: 'Runner', icon: 'bolt' },
-  { id: 'collections', label: 'Collections', compactLabel: 'Collections', icon: 'folder_open' },
-  { id: 'env_hist', label: 'Env & Hist', compactLabel: 'Env', icon: 'tune' },
-  { id: 'monitors', label: 'Monitors', compactLabel: 'Monitors', icon: 'monitoring' },
+  { id: 'runner', index: '01', label: 'Runner', icon: 'bolt' },
+  { id: 'collections', index: '02', label: 'Collections', icon: 'folder_open' },
+  { id: 'env_hist', index: '03', label: 'Env & Hist', icon: 'tune' },
+  { id: 'monitors', index: '04', label: 'Monitors', icon: 'monitoring' },
 ];
 
 export const BottomNav: React.FC<BottomNavProps> = ({
@@ -53,8 +53,10 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 
   return (
     <nav
-      aria-label={compact ? 'Popup navigation' : 'Extension primary navigation'}
-      className="bg-surface-container-lowest border-t border-outline-variant grid grid-cols-4 sticky bottom-0 z-20 shrink-0"
+      aria-label={compact ? 'Popup quick navigation' : 'Extension sections'}
+      className={`${
+        compact ? 'h-[52px]' : 'h-[56px]'
+      } sticky bottom-0 z-30 bg-surface-container-low border-t border-outline grid grid-cols-4 shrink-0`}
     >
       {NAV_ITEMS.map((item) => {
         const active = currentTab === item.id;
@@ -64,17 +66,26 @@ export const BottomNav: React.FC<BottomNavProps> = ({
             type="button"
             onClick={() => handleClick(item.id)}
             aria-current={active ? 'page' : undefined}
-            className={`flex flex-col items-center justify-center gap-xs ${
-              compact ? 'py-xs' : 'py-sm'
-            } border-t-2 transition-colors duration-state-change ${
+            className={`flex flex-col items-center justify-center gap-0.5 px-1 border-t-2 transition-colors duration-state-change ${
               active
-                ? 'text-accent-cyan border-accent-cyan'
-                : 'text-on-surface-variant hover:text-on-surface border-transparent'
+                ? 'bg-surface-container-lowest border-t-crimson-scarlet text-on-surface'
+                : 'border-t-transparent text-muted-taupe hover:text-on-surface'
             }`}
           >
-            <Icon name={item.icon} className={compact ? 'w-4 h-4' : 'w-[18px] h-[18px]'} />
-            <span className="font-label text-label-sm">
-              {compact ? item.compactLabel : item.label}
+            <div className="flex items-center gap-1">
+              <Icon name={item.icon} className="w-4 h-4" />
+              {!compact && (
+                <span
+                  className={`font-mono text-eyebrow-mono tabular-nums ${
+                    active ? 'text-crimson-scarlet' : ''
+                  }`}
+                >
+                  {item.index}
+                </span>
+              )}
+            </div>
+            <span className="font-mono text-eyebrow-mono uppercase tracking-wider">
+              {item.label}
             </span>
           </button>
         );

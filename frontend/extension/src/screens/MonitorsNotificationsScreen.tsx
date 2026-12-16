@@ -1,87 +1,60 @@
 import React, { useMemo, useState } from 'react';
-import { Icon, type IconName } from '../components/Icon';
+import { Icon } from '../components/Icon';
 import { useExtension } from '../shared/state/ExtensionContext';
-import type { AlertEventType, MonitorResponse, MonitorStatus } from '../shared/types/api';
-import { formatDurationMs, formatRelativeTime } from '../shared/utils/urlRouting';
-
-function monitorDotClass(status: MonitorStatus): string {
-  switch (status) {
-    case 'UP':
-      return 'bg-secondary';
-    case 'DEGRADED':
-      return 'bg-warning';
-    case 'DOWN':
-      return 'bg-error';
-    case 'PAUSED':
-    case 'UNKNOWN':
-    default:
-      return 'bg-paused';
-  }
-}
-
-function monitorTextClass(status: MonitorStatus): string {
-  switch (status) {
-    case 'UP':
-      return 'text-secondary';
-    case 'DEGRADED':
-      return 'text-warning';
-    case 'DOWN':
-      return 'text-error';
-    default:
-      return 'text-on-surface-variant';
-  }
-}
-
-function notificationVisual(eventType: AlertEventType): { icon: IconName; colorClass: string } {
-  switch (eventType) {
-    case 'MONITOR_DOWN':
-    case 'INCIDENT_OPENED':
-      return { icon: 'error', colorClass: 'text-error' };
-    case 'SLOW_RESPONSE':
-      return { icon: 'speed', colorClass: 'text-warning' };
-    case 'SSL_EXPIRY_WARNING':
-      return { icon: 'lock_clock', colorClass: 'text-warning' };
-    case 'MONITOR_RECOVERED':
-    case 'INCIDENT_RESOLVED':
-    default:
-      return { icon: 'check_circle', colorClass: 'text-secondary' };
-  }
-}
+import type { MonitorResponse, MonitorStatus } from '../shared/types/api';
+import { formatDurationMs, formatRelativeTime, methodBadgeClass } from '../shared/utils/urlRouting';
 
 interface MonitorsNotificationsScreenProps {
   onOpenAuth?: () => void;
 }
 
-export const MonitorsNotificationsScreen: React.FC<MonitorsNotificationsScreenProps> = ({
-  onOpenAuth,
-}) => {
+function monitorStatusPill(status: MonitorStatus): { pill: string; dot: string } {
+  switch (status) {
+    case 'UP':
+      return { pill: 'bg-status-up-bg text-on-status-up-bg', dot: 'bg-status-up' };
+    case 'DEGRADED':
+      return { pill: 'bg-status-degraded-bg text-on-status-degraded-bg', dot: 'bg-status-degraded' };
+    case 'DOWN':
+      return { pill: 'bg-crimson-tint text-on-crimson-tint', dot: 'bg-crimson-scarlet' };
+    default:
+      return { pill: 'bg-status-paused-bg text-on-status-paused-bg', dot: 'bg-status-paused' };
+  }
+}
+
+export const MonitorsNotificationsScreen: React.FC<MonitorsNotificationsScreenProps> = () => {
   const {
-    isAuthenticated,
     monitors,
+    openIncidents,
     notifications,
     unreadCount,
     dashboardUrl,
     runMonitorNow,
     toggleMonitorPause,
+    acknowledgeIncident,
     markNotificationRead,
     markAllNotificationsRead,
     setActiveTab,
   } = useExtension();
 
+  const [subTab, setSubTab] = useState<'fleet' | 'alerts'>('fleet');
+  const [statusFilter, setStatusFilter] = useState<MonitorStatus | 'ALL'>('ALL');
   const [busyMonitorId, setBusyMonitorId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const counts = useMemo(() => {
     let up = 0;
     let degraded = 0;
-    let down = 0;
     for (const m of monitors) {
       if (m.status === 'UP') up++;
       else if (m.status === 'DEGRADED') degraded++;
-      else if (m.status === 'DOWN') down++;
     }
-    return { up, degraded, down };
-  }, [monitors]);
+    return { up, degraded, incidents: openIncidents.length };
+  }, [monitors, openIncidents]);
+
+  const filteredMonitors = useMemo(() => {
+    if (statusFilter === 'ALL') return monitors;
+    return monitors.filter((m) => m.status === statusFilter);
+  }, [monitors, statusFilter]);
 
   const handleRunNow = async (monitor: MonitorResponse) => {
     setBusyMonitorId(monitor.id);
@@ -117,18 +90,6 @@ export const MonitorsNotificationsScreen: React.FC<MonitorsNotificationsScreenPr
     }
   };
 
-  const handleMarkAllRead = async () => {
-    setBanner(null);
-    try {
-      await markAllNotificationsRead();
-    } catch (err) {
-      setBanner({
-        kind: 'err',
-        text: err instanceof Error ? err.message : 'Failed to mark notifications read',
-      });
-    }
-  };
-
   const handleOpenDashboard = () => {
     if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
       void chrome.tabs.create({ url: dashboardUrl });
@@ -137,204 +98,287 @@ export const MonitorsNotificationsScreen: React.FC<MonitorsNotificationsScreenPr
     }
   };
 
-  if (!isAuthenticated) {
-    return (
-      <main className="flex-1 flex flex-col items-center justify-center gap-md p-lg text-center">
-        <Icon name="monitoring" className="w-9 h-9 text-accent-cyan" />
-        <h1 className="font-headline text-headline-md text-on-surface">
-          Sign In for Monitors &amp; Alerts
-        </h1>
-        <p className="font-body text-body-sm text-on-surface-variant max-w-xs">
-          Connect your Reqnox account to view UP/DEGRADED/DOWN monitor telemetry, trigger manual runs, and inspect notifications.
-        </p>
+  return (
+    <main className="flex-1 p-3 flex flex-col gap-3 min-w-0">
+      {/* 1. Segmented Sub-Tab Switcher Pill */}
+      <div
+        role="tablist"
+        aria-label="Monitors and Alerts"
+        className="bg-surface-container-lowest border border-outline rounded-full p-1 grid grid-cols-2 gap-1"
+      >
         <button
           type="button"
-          onClick={() => (onOpenAuth ? onOpenAuth() : void setActiveTab('auth'))}
-          className="px-md py-sm rounded-sm bg-primary-container text-on-primary-container font-label text-label-lg"
+          role="tab"
+          aria-selected={subTab === 'fleet'}
+          onClick={() => setSubTab('fleet')}
+          className={`rounded-full py-1.5 font-label text-label-sm transition-colors duration-state-change ${
+            subTab === 'fleet'
+              ? 'bg-primary text-on-primary'
+              : 'text-muted-taupe hover:text-on-surface'
+          }`}
         >
-          Go to Sign In &amp; Sync
+          Monitors Fleet ({monitors.length})
         </button>
-      </main>
-    );
-  }
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'alerts'}
+          onClick={() => setSubTab('alerts')}
+          className={`rounded-full py-1.5 font-label text-label-sm inline-flex items-center justify-center gap-1.5 transition-colors duration-state-change ${
+            subTab === 'alerts'
+              ? 'bg-primary text-on-primary'
+              : 'text-muted-taupe hover:text-on-surface'
+          }`}
+        >
+          <span>Alerts Inbox</span>
+          {unreadCount > 0 && (
+            <span className="inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-crimson-scarlet text-on-crimson-scarlet font-mono text-eyebrow-mono tabular-nums">
+              {unreadCount}
+            </span>
+          )}
+        </button>
+      </div>
 
-  return (
-    <main className="flex-1 flex flex-col gap-md p-md min-w-0">
-      {/* Top Status Summary Strip */}
-      <section aria-label="Monitor status summary" className="grid grid-cols-3 gap-sm">
-        <div className="p-sm rounded bg-surface-container-low border border-outline-variant flex flex-col gap-xs">
-          <div className="flex items-center gap-xs">
-            <span className="w-sm h-sm rounded-full bg-secondary" aria-hidden="true" />
-            <span className="font-label text-label-sm text-secondary">UP</span>
+      {/* 2. Summary Telemetry Strip */}
+      <div className="grid grid-cols-3 gap-2">
+        <div className="bg-surface-container-lowest border border-outline border-t-2 border-t-apricot-conduit rounded-md p-2 flex flex-col gap-0.5">
+          <div className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-status-up" />
+            <span className="font-mono text-eyebrow-mono text-muted-taupe">UP</span>
           </div>
-          <span className="font-headline text-headline-lg text-on-surface tabular-nums">
+          <span className="font-headline text-headline-md text-on-status-up-bg tabular-nums">
             {counts.up}
           </span>
         </div>
 
-        <div className="p-sm rounded bg-surface-container-low border border-outline-variant flex flex-col gap-xs">
-          <div className="flex items-center gap-xs">
-            <span className="w-sm h-sm rounded-full bg-warning" aria-hidden="true" />
-            <span className="font-label text-label-sm text-warning">DEGRADED</span>
+        <div className="bg-surface-container-lowest border border-outline border-t-2 border-t-apricot-conduit rounded-md p-2 flex flex-col gap-0.5">
+          <div className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-status-degraded" />
+            <span className="font-mono text-eyebrow-mono text-muted-taupe">DEGRADED</span>
           </div>
-          <span className="font-headline text-headline-lg text-on-surface tabular-nums">
+          <span className="font-headline text-headline-md text-on-status-degraded-bg tabular-nums">
             {counts.degraded}
           </span>
         </div>
 
-        <div className="p-sm rounded bg-surface-container-low border border-outline-variant flex flex-col gap-xs">
-          <div className="flex items-center gap-xs">
-            <span className="w-sm h-sm rounded-full bg-error" aria-hidden="true" />
-            <span className="font-label text-label-sm text-error">DOWN</span>
+        <div className="bg-surface-container-lowest border border-outline border-t-2 border-t-apricot-conduit rounded-md p-2 flex flex-col gap-0.5">
+          <div className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-crimson-scarlet" />
+            <span className="font-mono text-eyebrow-mono text-muted-taupe">INCIDENTS</span>
           </div>
-          <span className="font-headline text-headline-lg text-on-surface tabular-nums">
-            {counts.down}
+          <span className="font-headline text-headline-md text-crimson-scarlet tabular-nums">
+            {counts.incidents}
           </span>
         </div>
-      </section>
+      </div>
 
       {banner && (
         <div
           role="alert"
-          className={`px-sm py-xs rounded-xs border font-body text-body-sm ${
+          className={`px-3 py-2 rounded-sm border font-body text-body-sm ${
             banner.kind === 'ok'
-              ? 'bg-secondary-container/40 border-secondary text-secondary'
-              : 'bg-error-container/50 border-error text-on-error-container'
+              ? 'bg-status-up-bg border-status-up/35 text-on-status-up-bg'
+              : 'bg-crimson-tint border-crimson-scarlet/35 text-on-crimson-tint'
           }`}
         >
           {banner.text}
         </div>
       )}
 
-      {/* Compact Monitors List */}
-      <section aria-label="Active monitors" className="flex flex-col gap-xs">
-        <h2 className="font-title text-title-sm text-on-surface-variant">Monitors</h2>
-
-        {monitors.length === 0 ? (
-          <div className="p-sm rounded bg-surface-container-low border border-outline-variant font-body text-body-sm text-outline">
-            No monitors yet. Use &ldquo;Create Monitor&rdquo; inside Runner for any public endpoint.
-          </div>
-        ) : (
-          monitors.map((monitor) => {
-            const busy = busyMonitorId === monitor.id;
-            return (
-              <article
-                key={monitor.id}
-                className="p-sm rounded bg-surface-container-low border border-outline-variant flex items-center justify-between gap-sm"
-              >
-                <div className="flex items-center gap-sm min-w-0">
-                  <span
-                    className={`w-sm h-sm rounded-full shrink-0 ${monitorDotClass(monitor.status)}`}
-                    aria-label={monitor.status}
-                  />
-                  <div className="flex flex-col min-w-0">
-                    <span className="font-title text-title-sm text-on-surface truncate">
-                      {monitor.name}
-                    </span>
-                    <span
-                      className={`font-mono text-mono-sm tabular-nums ${monitorTextClass(
-                        monitor.status
-                      )}`}
-                    >
-                      {monitor.status} · {monitor.interval} ·{' '}
-                      {formatDurationMs(monitor.lastResponseTimeMs)}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-xs shrink-0">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleRunNow(monitor)}
-                    aria-label={`Run ${monitor.name} now`}
-                    title="Run now"
-                    className="inline-flex items-center justify-center w-xl h-xl rounded-sm bg-surface-container-high border border-outline-variant text-accent-cyan hover:border-accent-cyan disabled:opacity-50"
-                  >
-                    <Icon name="play_arrow" className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleTogglePause(monitor)}
-                    aria-label={monitor.enabled ? `Pause ${monitor.name}` : `Resume ${monitor.name}`}
-                    title={monitor.enabled ? 'Pause monitor' : 'Resume monitor'}
-                    className="inline-flex items-center justify-center w-xl h-xl rounded-sm bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-on-surface disabled:opacity-50"
-                  >
-                    <Icon name={monitor.enabled ? 'pause' : 'play_circle'} className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </article>
-            );
-          })
-        )}
-      </section>
-
-      {/* In-App Notifications List */}
-      <section aria-label="Notifications" className="flex flex-col gap-xs">
-        <div className="flex items-center justify-between gap-sm">
-          <h2 className="font-title text-title-sm text-on-surface-variant">
-            Notifications ({unreadCount})
-          </h2>
-          {unreadCount > 0 && (
-            <button
-              type="button"
-              onClick={() => void handleMarkAllRead()}
-              className="text-accent-cyan font-label text-label-sm hover:underline"
-            >
-              Mark all read
-            </button>
-          )}
-        </div>
-
-        <div className="rounded bg-surface-container-low border border-outline-variant divide-y divide-outline-variant">
-          {notifications.length === 0 ? (
-            <div className="p-sm font-body text-body-sm text-outline">No notifications yet.</div>
-          ) : (
-            notifications.slice(0, 12).map((notif) => {
-              const vis = notificationVisual(notif.eventType);
-              return (
+      {subTab === 'fleet' && (
+        <>
+          {/* 3. Status Filter Pills + Create Monitor */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+              {(['ALL', 'UP', 'DOWN', 'DEGRADED', 'PAUSED'] as const).map((st) => (
                 <button
-                  key={notif.id}
+                  key={st}
                   type="button"
-                  onClick={() => {
-                    if (!notif.read) {
-                      void markNotificationRead(notif.id);
-                    }
-                  }}
-                  className={`w-full text-left p-sm flex items-start gap-sm transition-colors ${
-                    notif.read ? 'opacity-70' : 'hover:bg-surface-container'
+                  onClick={() => setStatusFilter(st)}
+                  className={`rounded-full px-2 py-1 font-mono text-eyebrow-mono shrink-0 border ${
+                    statusFilter === st
+                      ? 'bg-primary text-on-primary border-primary'
+                      : 'bg-surface-container-lowest border-outline-pill text-muted-taupe hover:text-on-surface'
                   }`}
                 >
-                  <Icon name={vis.icon} className={`w-4 h-4 shrink-0 ${vis.colorClass}`} />
-                  <div className="flex-1 min-w-0 flex flex-col gap-xs">
-                    <div className="flex items-center justify-between gap-xs">
-                      <span className="font-title text-title-sm text-on-surface truncate">
-                        {notif.title}
-                      </span>
-                      <span className="font-mono text-mono-sm text-outline tabular-nums shrink-0">
-                        {formatRelativeTime(notif.createdAt)}
-                      </span>
-                    </div>
-                    <p className="font-body text-body-sm text-on-surface-variant">
-                      {notif.message}
-                    </p>
-                  </div>
+                  {st}
                 </button>
-              );
-            })
-          )}
-        </div>
+              ))}
+            </div>
+          </div>
 
-        <button
-          type="button"
-          onClick={handleOpenDashboard}
-          className="mt-xs w-full inline-flex items-center justify-center gap-xs px-md py-sm rounded-sm bg-surface-container-high border border-outline-variant text-on-surface hover:border-accent-cyan font-label text-label-lg transition-colors duration-state-change"
-        >
-          <span>Open Full Dashboard</span>
-          <Icon name="open_in_new" className="w-3.5 h-3.5 text-accent-cyan" />
-        </button>
-      </section>
+          <div className="flex items-center justify-between px-0.5">
+            <span className="font-mono text-eyebrow-mono uppercase text-muted-taupe">
+              <span className="text-crimson-scarlet">04</span> · MONITORS FLEET
+            </span>
+            <button
+              type="button"
+              onClick={() => void setActiveTab('runner')}
+              className="inline-flex items-center gap-1 rounded-full bg-surface-container-lowest hover:bg-crimson-tint border border-outline-pill px-2.5 py-1 font-label text-label-sm text-crimson-scarlet transition-colors"
+            >
+              + Create in Runner
+            </button>
+          </div>
+
+          {/* 4. Monitor Fleet Cards */}
+          <div className="flex flex-col gap-2.5">
+            {filteredMonitors.length === 0 ? (
+              <div className="p-4 rounded-md bg-surface-container-lowest border border-outline text-center font-body text-body-sm text-muted-taupe">
+                No monitors match this filter. Use &ldquo;+ Create Monitor&rdquo; inside Runner.
+              </div>
+            ) : (
+              filteredMonitors.map((monitor) => {
+                const busy = busyMonitorId === monitor.id;
+                const badge = monitorStatusPill(monitor.status);
+                const matchingIncident = openIncidents.find((i) => i.monitorId === monitor.id);
+
+                return (
+                  <article
+                    key={monitor.id}
+                    className={`bg-surface-container-lowest border rounded-md p-3 flex flex-col gap-2 ${
+                      monitor.status === 'DOWN'
+                        ? 'border-outline border-l-4 border-l-crimson-scarlet'
+                        : 'border-outline'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 mb-0.5">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-mono text-eyebrow-mono ${badge.pill}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${badge.dot}`} />
+                          <span>{monitor.status}</span>
+                        </span>
+                        <span
+                          className={`font-mono text-eyebrow-mono px-1.5 py-0.5 rounded-sm ${methodBadgeClass(
+                            monitor.method
+                          )}`}
+                        >
+                          {monitor.method}
+                        </span>
+                      </div>
+                      <h2 className="font-title text-title-sm text-on-surface truncate">
+                        {monitor.name}
+                      </h2>
+                      <p className="font-mono text-mono-sm text-muted-taupe truncate">
+                        {monitor.url}
+                      </p>
+                      {monitor.status === 'DOWN' && (
+                        <p className="text-body-sm text-crimson-scarlet mt-0.5">
+                          {monitor.consecutiveFailures} consecutive failure(s)
+                          {matchingIncident ? ' · Open Incident' : ''}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <span className="font-mono text-mono-sm text-muted-taupe tabular-nums">
+                        Every {monitor.interval} · {formatDurationMs(monitor.lastResponseTimeMs)}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {matchingIncident && (
+                          <button
+                            type="button"
+                            onClick={() => void acknowledgeIncident(matchingIncident.id)}
+                            className="rounded-full bg-crimson-tint border border-crimson-scarlet/30 px-2.5 py-1 font-label text-label-sm text-on-crimson-tint"
+                          >
+                            Acknowledge
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleTogglePause(monitor)}
+                          className="rounded-full bg-surface-container-low hover:bg-surface border border-outline-pill px-2.5 py-1 font-label text-label-sm text-on-surface disabled:opacity-50"
+                        >
+                          {monitor.enabled ? 'Pause' : 'Resume'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleRunNow(monitor)}
+                          className="rounded-full bg-primary hover:bg-crimson-scarlet px-2.5 py-1 font-label text-label-sm text-on-primary transition-colors disabled:opacity-50"
+                        >
+                          {busy ? '...' : 'Run Now'}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
+
+      {/* 5. Alerts Inbox Section */}
+      {subTab === 'alerts' && (
+        <section aria-label="Alerts Inbox" className="flex flex-col gap-2">
+          <div className="flex items-center justify-between px-0.5">
+            <span className="font-mono text-eyebrow-mono uppercase text-muted-taupe">
+              ALERTS INBOX
+            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-eyebrow-mono text-crimson-scarlet tabular-nums">
+                {unreadCount} UNREAD
+              </span>
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void markAllNotificationsRead()}
+                  className="font-label text-label-sm text-on-surface underline"
+                >
+                  Mark all read
+                </button>
+              )}
+            </div>
+          </div>
+
+          {notifications.length === 0 ? (
+            <div className="p-4 rounded-md bg-surface-container-lowest border border-outline text-center font-body text-body-sm text-muted-taupe">
+              No alert notifications yet.
+            </div>
+          ) : (
+            notifications.slice(0, 15).map((notif) => (
+              <button
+                key={notif.id}
+                type="button"
+                onClick={() => {
+                  if (!notif.read) void markNotificationRead(notif.id);
+                }}
+                className={`bg-surface-container-lowest border border-outline rounded-md p-2.5 flex items-start gap-2 text-left transition-opacity ${
+                  notif.read ? 'opacity-65' : ''
+                }`}
+              >
+                {!notif.read && (
+                  <span className="w-2 h-2 rounded-full bg-crimson-scarlet mt-1.5 shrink-0" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-label text-label-sm text-on-surface truncate">
+                      {notif.title}
+                    </span>
+                    <span className="font-mono text-eyebrow-mono text-muted-taupe tabular-nums shrink-0">
+                      {formatRelativeTime(notif.createdAt)}
+                    </span>
+                  </div>
+                  <p className="text-body-sm text-muted-taupe mt-0.5">{notif.message}</p>
+                </div>
+              </button>
+            ))
+          )}
+        </section>
+      )}
+
+      {/* Full Web Analytics CTA */}
+      <button
+        type="button"
+        onClick={handleOpenDashboard}
+        className="mt-auto inline-flex items-center justify-center gap-1.5 w-full rounded-full bg-surface-container-lowest hover:bg-surface-container-low border border-outline-pill py-2 px-4 font-label text-label-sm text-on-surface transition-colors"
+      >
+        <span>Open Full Analytics in Web Dashboard</span>
+        <Icon name="open_in_new" className="w-3.5 h-3.5 text-crimson-scarlet" />
+      </button>
     </main>
   );
 };

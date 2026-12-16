@@ -12,14 +12,15 @@ interface TopChromeBarProps {
 function envDotColor(envType?: EnvironmentType): string {
   switch (envType) {
     case 'PROD':
-      return 'bg-secondary';
+      return 'bg-crimson-scarlet';
     case 'DEV':
+      return 'bg-status-up';
     case 'STAGING':
-      return 'bg-warning';
+      return 'bg-status-degraded';
     case 'CUSTOM':
-      return 'bg-info';
+      return 'bg-status-redirect';
     default:
-      return 'bg-paused';
+      return 'bg-status-paused';
   }
 }
 
@@ -75,39 +76,38 @@ export const TopChromeBar: React.FC<TopChromeBarProps> = ({
   return (
     <header
       ref={barRef}
-      className="bg-surface-container-lowest border-b border-outline-variant px-md py-sm flex items-center justify-between gap-xs sticky top-0 z-30 shrink-0"
+      className={`${
+        compact ? 'h-[48px] px-2.5' : 'h-[52px] px-3'
+      } sticky top-0 z-30 bg-surface/95 backdrop-blur-sm border-b border-outline flex items-center justify-between gap-1.5 shrink-0`}
     >
-      <div className="flex items-center gap-xs min-w-0 relative">
-        <svg
-          width={compact ? 18 : 20}
-          height={compact ? 18 : 20}
-          viewBox="0 0 24 24"
-          fill="none"
-          aria-hidden="true"
-          className="shrink-0 text-accent-cyan"
+      <div className="flex items-center gap-1.5 min-w-0 relative">
+        <button
+          type="button"
+          onClick={() => navigateTo('runner')}
+          className="font-headline text-title-sm font-bold tracking-tight text-on-surface flex items-center shrink-0"
         >
-          <path d="M4 4H14L20 10V20H10L4 14V4Z" stroke="currentColor" strokeWidth="2" />
-          <path d="M9 9H15V15H9V9Z" fill="currentColor" />
-        </svg>
-        <span className="font-display text-headline-md text-accent-cyan tracking-wide">REQNOX</span>
+          <span>REQNO</span>
+          <span className="text-crimson-scarlet">X</span>
+        </button>
 
-        {/* Workspace Switcher */}
+        {/* Workspace Switcher Pill */}
         <button
           type="button"
           onClick={() => setOpenMenu((m) => (m === 'workspace' ? null : 'workspace'))}
           aria-expanded={openMenu === 'workspace'}
-          className="inline-flex items-center gap-xs px-sm py-xs rounded-xs bg-surface-container-low border border-outline-variant text-on-surface hover:bg-surface-container-high transition-colors duration-state-change max-w-[120px]"
+          aria-label="Switch workspace"
+          className="inline-flex items-center gap-1 rounded-full bg-surface-container-lowest hover:bg-surface-container-low border border-outline-pill px-2.5 py-1 text-on-surface transition-colors duration-state-change max-w-[118px] shrink-0"
         >
           <span className="font-label text-label-sm truncate">
             {activeWorkspace ? activeWorkspace.name : isAuthenticated ? 'Workspace' : 'Offline'}
           </span>
-          <Icon name="expand_more" className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
+          <Icon name="expand_more" className="w-3.5 h-3.5 text-muted-taupe shrink-0" />
         </button>
 
         {openMenu === 'workspace' && (
-          <div className="absolute left-0 top-9 w-56 rounded-sm bg-surface-container border border-outline p-xs shadow-xl z-40 flex flex-col gap-0.5">
+          <div className="absolute left-0 top-10 w-56 rounded-md bg-surface-container-lowest border border-outline p-1.5 shadow-xl z-40 flex flex-col gap-0.5">
             {workspaces.length === 0 ? (
-              <div className="px-sm py-xs text-body-sm text-on-surface-variant">
+              <div className="px-2.5 py-1.5 text-body-sm text-muted-taupe">
                 {isAuthenticated ? 'No workspaces yet' : 'Sign in to sync workspaces'}
               </div>
             ) : (
@@ -121,26 +121,26 @@ export const TopChromeBar: React.FC<TopChromeBarProps> = ({
                       void setActiveWorkspaceId(ws.id);
                       setOpenMenu(null);
                     }}
-                    className={`flex items-center justify-between gap-sm px-sm py-xs rounded-xs text-left font-body text-body-sm transition-colors duration-state-change ${
+                    className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm text-left font-body text-body-sm transition-colors duration-state-change ${
                       selected
-                        ? 'bg-surface-container-high text-accent-cyan'
-                        : 'text-on-surface hover:bg-surface-container-high'
+                        ? 'bg-apricot-tint text-on-apricot-tint font-semibold'
+                        : 'text-on-surface hover:bg-surface-container-low'
                     }`}
                   >
                     <span className="truncate">{ws.name}</span>
-                    {selected && <Icon name="check" className="w-3.5 h-3.5 text-accent-cyan" />}
+                    {selected && <Icon name="check" className="w-3.5 h-3.5 text-crimson-scarlet" />}
                   </button>
                 );
               })
             )}
-            <div className="border-t border-outline-variant my-xs" />
+            <div className="border-t border-outline my-1" />
             <button
               type="button"
               onClick={() => {
                 setOpenMenu(null);
                 navigateTo('auth');
               }}
-              className="flex items-center gap-xs px-sm py-xs rounded-xs text-left text-accent-cyan hover:bg-surface-container-high font-label text-label-sm"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm text-left text-crimson-scarlet hover:bg-crimson-tint font-label text-label-sm"
             >
               <Icon name="sync" className="w-3.5 h-3.5" />
               <span>{isAuthenticated ? 'Account & Sync' : 'Sign In / Sync'}</span>
@@ -149,28 +149,27 @@ export const TopChromeBar: React.FC<TopChromeBarProps> = ({
         )}
       </div>
 
-      <div className="flex items-center gap-xs shrink-0 relative">
+      <div className="flex items-center gap-1.5 shrink-0 relative">
         {/* Active Environment Pill */}
         <button
           type="button"
           onClick={() => setOpenMenu((m) => (m === 'env' ? null : 'env'))}
           aria-expanded={openMenu === 'env'}
-          className="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-surface-container-low border border-outline-variant text-on-surface hover:border-accent-cyan transition-colors duration-state-change max-w-[115px]"
+          aria-label="Switch environment"
+          className="inline-flex items-center gap-1.5 rounded-full bg-surface-container-lowest hover:bg-surface-container-low border border-outline-pill px-2.5 py-1 text-on-surface transition-colors duration-state-change max-w-[108px]"
         >
           <span
-            className={`w-sm h-sm rounded-full shrink-0 ${envDotColor(activeEnvironment?.envType)}`}
+            className={`w-2 h-2 rounded-full shrink-0 ${envDotColor(activeEnvironment?.envType)}`}
             aria-hidden="true"
           />
           <span className="font-label text-label-sm truncate">
             {activeEnvironment ? activeEnvironment.name : 'No Env'}
           </span>
-          {!compact && (
-            <Icon name="expand_more" className="w-3.5 h-3.5 text-on-surface-variant shrink-0" />
-          )}
+          {!compact && <Icon name="expand_more" className="w-3.5 h-3.5 text-muted-taupe shrink-0" />}
         </button>
 
         {openMenu === 'env' && (
-          <div className="absolute right-0 top-9 w-52 rounded-sm bg-surface-container border border-outline p-xs shadow-xl z-40 flex flex-col gap-0.5">
+          <div className="absolute right-0 top-10 w-52 rounded-md bg-surface-container-lowest border border-outline p-1.5 shadow-xl z-40 flex flex-col gap-0.5">
             {environments.map((env) => {
               const selected = env.id === activeEnvironment?.id;
               return (
@@ -181,17 +180,17 @@ export const TopChromeBar: React.FC<TopChromeBarProps> = ({
                     void setActiveEnvironmentId(env.id);
                     setOpenMenu(null);
                   }}
-                  className={`flex items-center justify-between gap-sm px-sm py-xs rounded-xs text-left font-label text-label-sm ${
+                  className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-sm text-left font-label text-label-sm ${
                     selected
-                      ? 'bg-surface-container-high text-accent-cyan'
-                      : 'text-on-surface hover:bg-surface-container-high'
+                      ? 'bg-apricot-tint text-on-apricot-tint'
+                      : 'text-on-surface hover:bg-surface-container-low'
                   }`}
                 >
-                  <span className="flex items-center gap-xs truncate">
-                    <span className={`w-sm h-sm rounded-full shrink-0 ${envDotColor(env.envType)}`} />
+                  <span className="flex items-center gap-1.5 truncate">
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${envDotColor(env.envType)}`} />
                     <span className="truncate">{env.name}</span>
                   </span>
-                  {selected && <Icon name="check" className="w-3.5 h-3.5 text-accent-cyan" />}
+                  {selected && <Icon name="check" className="w-3.5 h-3.5 text-crimson-scarlet" />}
                 </button>
               );
             })}
@@ -201,46 +200,62 @@ export const TopChromeBar: React.FC<TopChromeBarProps> = ({
                 void setActiveEnvironmentId(undefined);
                 setOpenMenu(null);
               }}
-              className="flex items-center gap-xs px-sm py-xs rounded-xs text-left text-on-surface-variant hover:bg-surface-container-high font-label text-label-sm"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm text-left text-muted-taupe hover:bg-surface-container-low font-label text-label-sm"
             >
-              <span className="w-sm h-sm rounded-full bg-paused shrink-0" />
+              <span className="w-2 h-2 rounded-full bg-status-paused shrink-0" />
               <span>No Environment</span>
             </button>
           </div>
         )}
 
-        {/* Notifications Bell */}
-        <button
-          type="button"
-          onClick={() => navigateTo('monitors')}
-          aria-label={`Notifications (${unreadCount} unread)`}
-          className="relative inline-flex items-center justify-center w-xl h-xl rounded-sm bg-surface-container-low text-on-surface-variant border border-outline-variant hover:bg-surface-container-high hover:text-on-surface transition-colors duration-state-change"
-        >
-          <Icon name="notifications" className="w-4 h-4" />
-          {unreadCount > 0 && (
-            <span
-              aria-hidden="true"
-              className="absolute -top-xs -right-xs inline-flex items-center justify-center min-w-[16px] h-[16px] px-xs rounded-full bg-error-container text-on-error-container font-label text-label-sm tabular-nums"
+        {compact ? (
+          <button
+            type="button"
+            onClick={() => {
+              void openSidePanel('runner', false).then((opened) => {
+                if (opened) window.close();
+              });
+            }}
+            className="inline-flex items-center gap-1 rounded-full bg-surface-container-lowest hover:bg-crimson-tint border border-crimson-scarlet px-2.5 py-1 font-label text-label-sm text-crimson-scarlet transition-colors duration-state-change shrink-0"
+          >
+            <span>Pin Side Panel ◧</span>
+          </button>
+        ) : (
+          <>
+            {/* Notifications Bell */}
+            <button
+              type="button"
+              onClick={() => navigateTo('monitors')}
+              aria-label={`Notifications, ${unreadCount} unread`}
+              className="relative inline-flex items-center justify-center w-8 h-8 rounded-full bg-surface-container-lowest hover:bg-surface-container-low border border-outline-pill text-on-surface transition-colors duration-state-change"
             >
-              {unreadCount > 99 ? '99+' : unreadCount}
-            </span>
-          )}
-        </button>
+              <Icon name="notifications" className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-[16px] h-[16px] px-1 rounded-full bg-crimson-scarlet text-on-crimson-scarlet font-mono text-eyebrow-mono tabular-nums"
+                >
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
+            </button>
 
-        {/* Account Avatar */}
-        <button
-          type="button"
-          onClick={() => navigateTo('auth')}
-          aria-label="Account & Workspace Sync"
-          title={user ? `${user.fullName} (${user.email})` : 'Sign In / Sync'}
-          className={`inline-flex items-center justify-center w-xl h-xl rounded-full border font-label text-label-sm transition-colors duration-state-change ${
-            isAuthenticated
-              ? 'bg-surface-container-high border-outline-variant text-accent-cyan hover:border-accent-cyan'
-              : 'bg-surface-container-low border-warning text-warning hover:border-accent-cyan'
-          }`}
-        >
-          {isAuthenticated ? getInitials(user?.fullName, user?.email) : 'IN'}
-        </button>
+            {/* User Initials Avatar */}
+            <button
+              type="button"
+              onClick={() => navigateTo('auth')}
+              aria-label="Account and Workspace Sync"
+              title={user ? `${user.fullName} (${user.email})` : 'Sign In / Sync'}
+              className={`inline-flex items-center justify-center w-8 h-8 rounded-full font-label text-label-sm transition-colors duration-state-change shrink-0 ${
+                isAuthenticated
+                  ? 'bg-primary text-on-primary hover:bg-crimson-scarlet'
+                  : 'bg-status-degraded-bg border border-status-degraded text-on-status-degraded-bg hover:bg-apricot-tint'
+              }`}
+            >
+              {isAuthenticated ? getInitials(user?.fullName, user?.email) : 'IN'}
+            </button>
+          </>
+        )}
       </div>
     </header>
   );

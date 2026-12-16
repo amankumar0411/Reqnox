@@ -9,26 +9,26 @@ import { QuickRequestRunnerScreen } from '../screens/QuickRequestRunnerScreen';
 import { useExtension } from '../shared/state/ExtensionContext';
 
 export const SidePanelApp: React.FC = () => {
-  const { booting, activeTab } = useExtension();
+  const { booting, activeTab, isAuthenticated, setActiveTab } = useExtension();
 
   if (booting) {
     return (
-      <div className="min-h-screen w-full max-w-[420px] mx-auto bg-surface flex items-center justify-center border-x border-outline-variant">
-        <span className="font-mono text-mono-sm text-accent-cyan">Initializing Reqnox...</span>
+      <div className="min-h-screen w-full max-w-[420px] mx-auto bg-surface flex flex-col items-center justify-center gap-2 border-x border-outline">
+        <span className="font-display text-headline-md font-bold tracking-tight text-on-surface">
+          REQNO<span className="text-crimson-scarlet">X</span>
+        </span>
+        <span className="font-mono text-mono-sm text-muted-taupe">Restoring workspace sync...</span>
       </div>
     );
   }
 
-  if (activeTab === 'auth') {
-    return (
-      <div className="min-h-screen w-full max-w-[420px] mx-auto bg-surface border-x border-outline-variant">
-        <AuthSyncScreen />
-      </div>
-    );
+  // Protected route gate: cloud workspace views require JWT auth
+  if (activeTab === 'auth' || (!isAuthenticated && activeTab !== 'runner')) {
+    return <AuthSyncScreen onBackToRunner={() => void setActiveTab('runner')} />;
   }
 
   return (
-    <div className="min-h-screen w-full max-w-[420px] mx-auto bg-surface flex flex-col justify-between border-x border-outline-variant">
+    <div className="min-h-screen w-full max-w-[420px] mx-auto bg-surface flex flex-col justify-between border-x border-outline overflow-x-hidden">
       <TopChromeBar />
 
       {activeTab === 'runner' && <QuickRequestRunnerScreen />}

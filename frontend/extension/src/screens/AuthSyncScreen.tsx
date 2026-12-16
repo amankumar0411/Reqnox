@@ -1,10 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { Icon } from '../components/Icon';
+import { reqnoxClient } from '../shared/api/reqnoxClient';
 import { useExtension } from '../shared/state/ExtensionContext';
 import { formatRelativeTime } from '../shared/utils/urlRouting';
 
 interface AuthSyncScreenProps {
   onBackToRunner?: () => void;
+}
+
+function getPasswordStrength(pw: string): { score: 0 | 1 | 2 | 3; label: string } {
+  if (!pw) return { score: 0, label: 'EMPTY' };
+  let score = 0;
+  if (pw.length >= 8) score += 1;
+  if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) score += 1;
+  if (/\d/.test(pw) || /[^A-Za-z0-9]/.test(pw)) score += 1;
+  if (score <= 1) return { score: 1, label: 'WEAK' };
+  if (score === 2) return { score: 2, label: 'FAIR' };
+  return { score: 3, label: 'HIGH' };
 }
 
 export const AuthSyncScreen: React.FC<AuthSyncScreenProps> = ({ onBackToRunner }) => {
@@ -29,14 +41,19 @@ export const AuthSyncScreen: React.FC<AuthSyncScreenProps> = ({ onBackToRunner }
     setActiveTab,
   } = useExtension();
 
-  const [mode, setMode] = useState<'signin' | 'register'>('signin');
+  const [mode, setMode] = useState<'signin' | 'register' | 'forgot'>('signin');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showSignInPass, setShowSignInPass] = useState(false);
-  const [showRegisterPass, setShowRegisterPass] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+
+  const [resetToken, setResetToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [hasRequestedReset, setHasRequestedReset] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   const [endpointOpen, setEndpointOpen] = useState(false);
   const [endpointDraft, setEndpointDraft] = useState(apiBaseUrl);
@@ -58,31 +75,36 @@ export const AuthSyncScreen: React.FC<AuthSyncScreenProps> = ({ onBackToRunner }
     }
   };
 
-  const handleSignIn = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
+    setAuthNotice(null);
     setSubmitting(true);
     try {
       await setApiBaseUrl(endpointDraft);
-      await login(email, password);
-      setPassword('');
+      if (mode === 'signin') {
+        await login(email, password);
+        setPassword('');
+        handleBack();
+      } else if (mode === 'register') {
+        await register(fullName, email, password);
+        setPassword('');
+        handleBack();
+      } else if (!hasRequestedReset) {
+        await reqnoxClient.forgotPassword(email.trim());
+        setHasRequestedReset(true);
+        setAuthNotice('If an account exists, a reset token was issued. Enter it below.');
+      } else {
+        await reqnoxClient.resetPassword(resetToken.trim(), newPassword);
+        setAuthNotice('Password reset complete. Sign in with your new credentials.');
+        setMode('signin');
+        setPassword('');
+        setResetToken('');
+        setNewPassword('');
+        setHasRequestedReset(false);
+      }
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign in failed');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    setSubmitting(true);
-    try {
-      await setApiBaseUrl(endpointDraft);
-      await register(fullName, email, password);
-      setPassword('');
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Registration failed');
+      setAuthError(err instanceof Error ? err.message : 'Authentication failed');
     } finally {
       setSubmitting(false);
     }
@@ -93,58 +115,81 @@ export const AuthSyncScreen: React.FC<AuthSyncScreenProps> = ({ onBackToRunner }
     await setApiBaseUrl(url);
   };
 
-  return (
-    <div className="min-h-screen w-full flex flex-col justify-between p-lg bg-surface">
-      {/* Top Brand Header */}
-      <header className="flex items-center justify-between gap-sm">
-        <div className="flex items-center gap-sm">
-          <svg
-            width="24"
-            height="24"
-            viewBox="0 0 24 24"
-            fill="none"
-            aria-hidden="true"
-            className="text-accent-cyan"
-          >
-            <path d="M4 4H14L20 10V20H10L4 14V4Z" stroke="currentColor" strokeWidth="2" />
-            <path d="M9 9H15V15H9V9Z" fill="currentColor" />
-          </svg>
-          <span className="font-display text-headline-lg text-accent-cyan tracking-wide">
-            REQNOX
-          </span>
-        </div>
+  const strength = getPasswordStrength(password);
 
-        <div className="flex items-center gap-sm">
+  return (
+    <div className="w-full max-w-[420px] min-h-screen mx-auto bg-surface border-x border-outline flex flex-col justify-between p-4 overflow-x-hidden">
+      {/* 1. Top Compact Brand Header */}
+      <header className="flex items-center justify-between gap-2 pb-2">
+        <button
+          type="button"
+          onClick={handleBack}
+          className="font-display text-headline-md font-bold tracking-tight text-on-surface flex items-center"
+        >
+          <span>REQNO</span>
+          <span className="text-crimson-scarlet">X</span>
+        </button>
+
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={handleBack}
-            className="inline-flex items-center gap-xs px-sm py-xs rounded-xs bg-surface-container border border-outline-variant text-accent-cyan font-label text-label-sm hover:border-accent-cyan"
+            className="inline-flex items-center gap-1 rounded-full bg-surface-container-lowest hover:bg-surface-container-low border border-outline-pill px-2.5 py-1 font-label text-label-sm text-on-surface transition-colors"
           >
             <Icon name="arrow_back" className="w-3.5 h-3.5" />
             <span>Runner</span>
           </button>
-          <span className="font-mono text-mono-sm text-outline">MV3 v2.4.1</span>
+          <span className="inline-flex items-center rounded-full bg-surface-container-lowest border border-outline-pill px-2.5 py-1 font-mono text-eyebrow-mono text-muted-taupe tabular-nums">
+            CHROME MV3 · v2.4.1
+          </span>
         </div>
       </header>
 
-      {/* Main Auth & Sync Card */}
-      <main className="flex flex-col gap-lg my-auto py-lg">
-        <div className="flex flex-col gap-xs">
-          <h1 className="font-display text-display-lg-mobile text-on-surface">
-            Sign In &amp; Workspace Sync
-          </h1>
-          <p className="font-body text-body-md text-on-surface-variant">
-            Authenticate your browser side panel with Reqnox for live collections, secrets, and cloud runners.
-          </p>
-        </div>
+      {/* Main Center Stack */}
+      <main className="flex-1 flex flex-col justify-center gap-3 py-2">
+        {/* 2. Editorial Hero Strip + Glowing Conduit Graphic */}
+        <section aria-label="Workspace Sync Hero" className="flex flex-col gap-2">
+          <div className="inline-flex items-center self-start gap-1.5 rounded-full bg-surface-container-lowest border border-outline-pill px-2.5 py-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-crimson-scarlet" aria-hidden="true" />
+            <span className="font-mono text-eyebrow-mono uppercase text-on-surface tabular-nums">
+              00 · EXTENSION WORKSPACE SYNC
+            </span>
+          </div>
 
+          <h1 className="font-display text-display-sm font-bold text-on-surface">
+            Debug locally. Monitor in the <span className="text-crimson-scarlet">cloud.</span>
+          </h1>
+
+          {/* Glowing Conduit Graphic Box */}
+          <div
+            className="bg-surface-container-low border border-outline rounded-md px-3 py-2 flex items-center justify-between gap-2"
+            aria-hidden="true"
+          >
+            <span className="font-mono text-eyebrow-mono text-muted-taupe">LOCALHOST</span>
+            <svg width="160" height="20" viewBox="0 0 160 20" fill="none" className="flex-1 conduit-glow">
+              <path
+                d="M0 10 H62 L72 4 H88 L98 10 H160"
+                stroke="#F4A96C"
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+              <circle cx="80" cy="4" r="2.5" fill="#F4A96C" />
+            </svg>
+            <span className="font-mono text-eyebrow-mono text-on-surface">CLOUD SYNC</span>
+          </div>
+        </section>
+
+        {/* 3. White Auth / Sync Card */}
         {!isAuthenticated ? (
-          <article className="p-lg rounded bg-surface-container-low border border-outline-variant flex flex-col gap-md">
-            {/* Segmented Tabs: Sign In / Register */}
+          <section
+            aria-label="Authentication"
+            className="bg-surface-container-lowest border border-outline border-t-2 border-t-apricot-conduit rounded-lg p-4 flex flex-col gap-3"
+          >
+            {/* Segmented Pill Tabs */}
             <div
+              className="bg-surface-container-low border border-outline rounded-full p-1 grid grid-cols-2 gap-1"
               role="tablist"
               aria-label="Authentication mode"
-              className="grid grid-cols-2 p-xs rounded bg-surface-container-lowest border border-outline-variant gap-xs"
             >
               <button
                 type="button"
@@ -152,12 +197,13 @@ export const AuthSyncScreen: React.FC<AuthSyncScreenProps> = ({ onBackToRunner }
                 aria-selected={mode === 'signin'}
                 onClick={() => {
                   setAuthError(null);
+                  setAuthNotice(null);
                   setMode('signin');
                 }}
-                className={`py-xs px-sm rounded-sm font-label text-label-sm transition-colors duration-state-change ${
+                className={`rounded-full py-1.5 font-label text-label-sm transition-colors duration-state-change ${
                   mode === 'signin'
-                    ? 'bg-surface-container-high text-accent-cyan'
-                    : 'text-on-surface-variant hover:text-on-surface'
+                    ? 'bg-primary text-on-primary'
+                    : 'text-muted-taupe hover:text-on-surface'
                 }`}
               >
                 Sign In
@@ -168,89 +214,41 @@ export const AuthSyncScreen: React.FC<AuthSyncScreenProps> = ({ onBackToRunner }
                 aria-selected={mode === 'register'}
                 onClick={() => {
                   setAuthError(null);
+                  setAuthNotice(null);
                   setMode('register');
                 }}
-                className={`py-xs px-sm rounded-sm font-label text-label-sm transition-colors duration-state-change ${
+                className={`rounded-full py-1.5 font-label text-label-sm transition-colors duration-state-change ${
                   mode === 'register'
-                    ? 'bg-surface-container-high text-accent-cyan'
-                    : 'text-on-surface-variant hover:text-on-surface'
+                    ? 'bg-primary text-on-primary'
+                    : 'text-muted-taupe hover:text-on-surface'
                 }`}
               >
-                Register
+                Create Account
               </button>
             </div>
 
             {authError && (
               <div
                 role="alert"
-                className="px-sm py-xs rounded-xs bg-error-container/60 border border-error text-on-error-container font-body text-body-sm"
+                className="px-3 py-2 rounded-sm bg-crimson-tint border border-crimson-scarlet/35 text-on-crimson-tint font-body text-body-sm"
               >
                 {authError}
               </div>
             )}
 
-            {mode === 'signin' ? (
-              <form onSubmit={(e) => void handleSignIn(e)} className="flex flex-col gap-md">
-                <label className="flex flex-col gap-xs w-full">
-                  <span className="font-label text-label-sm text-on-surface-variant">Email</span>
-                  <input
-                    type="email"
-                    required
-                    maxLength={255}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="elena@reqnox.io"
-                    autoComplete="email"
-                    className="w-full px-sm py-sm rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant font-mono text-mono-sm placeholder:text-outline focus:outline-none focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan"
-                  />
-                </label>
+            {authNotice && (
+              <div
+                role="status"
+                className="px-3 py-2 rounded-sm bg-status-up-bg border border-status-up/35 text-on-status-up-bg font-body text-body-sm"
+              >
+                {authNotice}
+              </div>
+            )}
 
-                <label className="flex flex-col gap-xs w-full">
-                  <span className="font-label text-label-sm text-on-surface-variant">Password</span>
-                  <div className="relative flex items-center w-full">
-                    <input
-                      type={showSignInPass ? 'text' : 'password'}
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Enter your password"
-                      autoComplete="current-password"
-                      className="w-full pl-sm pr-xl py-sm rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant font-mono text-mono-sm placeholder:text-outline focus:outline-none focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowSignInPass((v) => !v)}
-                      aria-label="Toggle password visibility"
-                      className="absolute right-sm text-on-surface-variant hover:text-accent-cyan transition-colors duration-state-change"
-                    >
-                      <Icon
-                        name={showSignInPass ? 'visibility' : 'visibility_off'}
-                        className="w-3.5 h-3.5"
-                      />
-                    </button>
-                  </div>
-                </label>
-
-                <div className="inline-flex items-center gap-xs px-sm py-xs rounded-xs bg-surface-container border border-outline-variant text-on-surface-variant">
-                  <Icon name="verified_user" className="w-3.5 h-3.5 text-accent-cyan shrink-0" />
-                  <span className="font-label text-label-sm">
-                    Stateless JWT + Rotating Refresh Token (EXTENSION client)
-                  </span>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full inline-flex items-center justify-center gap-xs px-md py-sm rounded-sm bg-primary-container text-on-primary-container font-label text-label-lg hover:bg-accent-cyan disabled:opacity-60 transition-colors duration-state-change"
-                >
-                  <Icon name="login" className="w-4 h-4" />
-                  <span>{submitting ? 'Signing In...' : 'Sign In & Sync Workspaces'}</span>
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={(e) => void handleRegister(e)} className="flex flex-col gap-md">
-                <label className="flex flex-col gap-xs w-full">
-                  <span className="font-label text-label-sm text-on-surface-variant">Full Name</span>
+            <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-2.5">
+              {mode === 'register' && (
+                <label className="flex flex-col gap-1">
+                  <span className="font-label text-label-sm text-on-surface">Full Name</span>
                   <input
                     type="text"
                     required
@@ -258,105 +256,243 @@ export const AuthSyncScreen: React.FC<AuthSyncScreenProps> = ({ onBackToRunner }
                     maxLength={120}
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Elena Vance"
+                    placeholder="Alessio Moretti"
                     autoComplete="name"
-                    className="w-full px-sm py-sm rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant font-body text-body-md placeholder:text-outline focus:outline-none focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan"
+                    className="w-full rounded-sm bg-surface-container-low border border-outline px-3 py-2 text-body-sm text-on-surface placeholder:text-muted-taupe focus:outline-none focus:border-apricot-conduit focus:ring-1 focus:ring-apricot-conduit"
                   />
-                  <span className="font-body text-body-sm text-outline">2–120 characters</span>
                 </label>
+              )}
 
-                <label className="flex flex-col gap-xs w-full">
-                  <span className="font-label text-label-sm text-on-surface-variant">Email</span>
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-sm text-on-surface">Work Email</span>
+                <input
+                  type="email"
+                  required
+                  maxLength={255}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="engineer@company.io"
+                  autoComplete="email"
+                  className="w-full rounded-sm bg-surface-container-low border border-outline px-3 py-2 font-mono text-mono-sm text-on-surface placeholder:text-muted-taupe focus:outline-none focus:border-apricot-conduit focus:ring-1 focus:ring-apricot-conduit"
+                />
+              </label>
+
+              {mode !== 'forgot' ? (
+                <>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-label text-label-sm text-on-surface">Password</span>
+                    <div className="relative flex items-center">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={mode === 'register' ? 8 : 1}
+                        maxLength={128}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={mode === 'register' ? 'Minimum 8 characters' : '••••••••••••'}
+                        autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                        className="w-full rounded-sm bg-surface-container-low border border-outline pl-3 pr-9 py-2 font-mono text-mono-sm text-on-surface placeholder:text-muted-taupe focus:outline-none focus:border-apricot-conduit focus:ring-1 focus:ring-apricot-conduit"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 text-muted-taupe hover:text-on-surface"
+                      >
+                        <Icon name={showPassword ? 'visibility_off' : 'visibility'} className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </label>
+
+                  {mode === 'register' && (
+                    <div className="flex flex-col gap-1">
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <span
+                          className={`h-1 rounded-full ${
+                            strength.score >= 1 ? 'bg-crimson-scarlet' : 'bg-outline'
+                          }`}
+                        />
+                        <span
+                          className={`h-1 rounded-full ${
+                            strength.score >= 2 ? 'bg-status-degraded' : 'bg-outline'
+                          }`}
+                        />
+                        <span
+                          className={`h-1 rounded-full ${
+                            strength.score >= 3 ? 'bg-status-up' : 'bg-outline'
+                          }`}
+                        />
+                      </div>
+                      <span className="font-mono text-eyebrow-mono text-muted-taupe tabular-nums">
+                        STRENGTH: {strength.label} · {password.length} CHARS
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                hasRequestedReset && (
+                  <>
+                    <label className="flex flex-col gap-1">
+                      <span className="font-label text-label-sm text-on-surface">Reset Token</span>
+                      <input
+                        type="text"
+                        required
+                        value={resetToken}
+                        onChange={(e) => setResetToken(e.target.value)}
+                        placeholder="Paste token"
+                        className="w-full rounded-sm bg-surface-container-low border border-outline px-3 py-2 font-mono text-mono-sm text-on-surface"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="font-label text-label-sm text-on-surface">New Password</span>
+                      <input
+                        type="password"
+                        required
+                        minLength={8}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Minimum 8 characters"
+                        className="w-full rounded-sm bg-surface-container-low border border-outline px-3 py-2 font-mono text-mono-sm text-on-surface"
+                      />
+                    </label>
+                  </>
+                )
+              )}
+
+              {/* Security Badge Pill */}
+              <div className="bg-surface-container-low border border-outline rounded-md px-2.5 py-2 flex items-center gap-2">
+                <Icon name="verified_user" className="w-4 h-4 text-status-up shrink-0" />
+                <span className="font-mono text-mono-sm text-on-surface leading-tight">
+                  Stateless JWT + Rotating Refresh Token (EXTENSION)
+                </span>
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-primary hover:bg-crimson-scarlet text-on-primary py-2.5 px-4 font-label text-label-md transition-colors duration-state-change disabled:opacity-60"
+              >
+                <span>
+                  {submitting
+                    ? 'Connecting...'
+                    : mode === 'signin'
+                      ? 'Sign In & Sync Workspaces →'
+                      : mode === 'register'
+                        ? 'Create Account & Sync →'
+                        : hasRequestedReset
+                          ? 'Complete Password Reset →'
+                          : 'Send Reset Token →'}
+                </span>
+              </button>
+            </form>
+
+            {/* Secondary Link + Server URL Accordion */}
+            <div className="flex flex-col gap-2 pt-2 border-t border-outline">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthError(null);
+                    setAuthNotice(null);
+                    setMode((m) => (m === 'forgot' ? 'signin' : 'forgot'));
+                  }}
+                  className="font-label text-label-sm text-muted-taupe hover:text-on-surface underline underline-offset-2"
+                >
+                  {mode === 'forgot' ? 'Back to Sign In' : 'Forgot password?'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEndpointOpen((v) => !v)}
+                  aria-expanded={endpointOpen}
+                  className="inline-flex items-center gap-1 font-mono text-eyebrow-mono text-muted-taupe hover:text-on-surface"
+                >
+                  <span className="truncate max-w-[160px]">
+                    Backend: {endpointDraft.replace(/^https?:\/\//, '')}
+                  </span>
+                  <Icon name={endpointOpen ? 'expand_less' : 'expand_more'} className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {endpointOpen && (
+                <div className="bg-surface-container-low border border-outline rounded-sm p-2.5 flex flex-col gap-2">
+                  <span className="font-mono text-eyebrow-mono uppercase text-muted-taupe">
+                    Custom Self-Hosted Endpoint
+                  </span>
                   <input
-                    type="email"
-                    required
-                    maxLength={255}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="elena@reqnox.io"
-                    autoComplete="email"
-                    className="w-full px-sm py-sm rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant font-mono text-mono-sm placeholder:text-outline focus:outline-none focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan"
+                    type="url"
+                    value={endpointDraft}
+                    onChange={(e) => setEndpointDraft(e.target.value)}
+                    onBlur={() => void setApiBaseUrl(endpointDraft)}
+                    placeholder="http://localhost:8080"
+                    className="w-full rounded-sm bg-surface-container-lowest border border-outline px-2.5 py-1.5 font-mono text-mono-sm text-on-surface focus:outline-none focus:border-apricot-conduit"
                   />
-                </label>
-
-                <label className="flex flex-col gap-xs w-full">
-                  <span className="font-label text-label-sm text-on-surface-variant">Password</span>
-                  <div className="relative flex items-center w-full">
-                    <input
-                      type={showRegisterPass ? 'text' : 'password'}
-                      required
-                      minLength={8}
-                      maxLength={128}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Minimum 8 characters"
-                      autoComplete="new-password"
-                      className="w-full pl-sm pr-xl py-sm rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant font-mono text-mono-sm placeholder:text-outline focus:outline-none focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan"
-                    />
+                  <div className="flex items-center justify-between gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setShowRegisterPass((v) => !v)}
-                      aria-label="Toggle password visibility"
-                      className="absolute right-sm text-on-surface-variant hover:text-accent-cyan transition-colors duration-state-change"
+                      onClick={() => void applyEndpoint('http://localhost:8080')}
+                      className="px-2 py-1 rounded-full bg-surface-container-lowest border border-outline-pill font-mono text-eyebrow-mono text-on-surface hover:border-apricot-conduit"
                     >
-                      <Icon
-                        name={showRegisterPass ? 'visibility' : 'visibility_off'}
-                        className="w-3.5 h-3.5"
-                      />
+                      localhost:8080
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void applyEndpoint('https://api.reqnox.io')}
+                      className="px-2 py-1 rounded-full bg-surface-container-lowest border border-outline-pill font-mono text-eyebrow-mono text-muted-taupe hover:text-on-surface"
+                    >
+                      api.reqnox.io
                     </button>
                   </div>
-                  <span className="font-body text-body-sm text-outline">At least 8 characters</span>
-                </label>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full inline-flex items-center justify-center gap-xs px-md py-sm rounded-sm bg-primary-container text-on-primary-container font-label text-label-lg hover:bg-accent-cyan disabled:opacity-60 transition-colors duration-state-change"
-                >
-                  <Icon name="person_add" className="w-4 h-4" />
-                  <span>{submitting ? 'Creating Account...' : 'Create Account & Connect'}</span>
-                </button>
-              </form>
-            )}
-          </article>
+                  <label className="flex flex-col gap-1 pt-1 border-t border-outline">
+                    <span className="font-mono text-eyebrow-mono uppercase text-muted-taupe">
+                      Web Dashboard URL
+                    </span>
+                    <input
+                      type="url"
+                      value={dashboardDraft}
+                      onChange={(e) => setDashboardDraft(e.target.value)}
+                      onBlur={() => void setDashboardUrl(dashboardDraft)}
+                      className="w-full rounded-sm bg-surface-container-lowest border border-outline px-2.5 py-1 font-mono text-mono-sm text-on-surface"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          </section>
         ) : (
-          <article className="p-md rounded bg-surface-container border border-outline-variant flex flex-col gap-sm">
-            <header className="flex items-center justify-between gap-sm">
-              <div className="flex items-center gap-sm">
-                <span className="w-sm h-sm rounded-full bg-secondary shrink-0" aria-hidden="true" />
-                <h2 className="font-title text-title-sm text-on-surface">Connected / Sync Status</h2>
+          <section
+            aria-label="Workspace Sync Status"
+            className="bg-surface-container-lowest border border-outline border-t-2 border-t-apricot-conduit rounded-lg p-4 flex flex-col gap-3"
+          >
+            <header className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-status-up" aria-hidden="true" />
+                <h2 className="font-title text-title-sm text-on-surface">Connected &amp; Synced</h2>
               </div>
-              <span className="font-mono text-mono-sm text-secondary tabular-nums">
-                {syncing ? 'Syncing...' : `Synced ${formatRelativeTime(lastSyncedAt)}`}
+              <span className="font-mono text-eyebrow-mono text-status-up tabular-nums">
+                {syncing ? 'SYNCING...' : `SYNCED ${formatRelativeTime(lastSyncedAt).toUpperCase()}`}
               </span>
             </header>
 
             {syncError && (
-              <div className="px-sm py-xs rounded-xs bg-error-container/50 border border-error text-on-error-container font-body text-body-sm">
+              <div className="px-3 py-2 rounded-sm bg-crimson-tint border border-crimson-scarlet/35 text-on-crimson-tint font-body text-body-sm">
                 {syncError}
               </div>
             )}
 
-            <div className="flex flex-col gap-sm px-sm py-sm rounded-sm bg-surface-container-lowest border border-outline-variant">
-              <div className="flex items-center justify-between gap-sm">
-                <span className="font-body text-body-sm text-on-surface-variant">User</span>
-                <span className="font-mono text-mono-sm text-on-surface truncate">
-                  {user?.email}
-                </span>
+            <div className="bg-surface-container-low border border-outline rounded-md p-3 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-label text-label-sm text-muted-taupe">Account</span>
+                <span className="font-mono text-mono-sm text-on-surface truncate">{user?.email}</span>
               </div>
-              <div className="flex items-center justify-between gap-sm">
-                <label
-                  htmlFor="sync-workspace-select"
-                  className="font-body text-body-sm text-on-surface-variant shrink-0"
-                >
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="sync-ws" className="font-label text-label-sm text-muted-taupe">
                   Workspace
                 </label>
                 <select
-                  id="sync-workspace-select"
-                  aria-label="Active workspace switcher"
+                  id="sync-ws"
                   value={activeWorkspace?.id ?? ''}
                   onChange={(e) => void setActiveWorkspaceId(e.target.value)}
-                  className="px-sm py-xs rounded-xs bg-surface-container-high border border-outline-variant text-accent-cyan font-mono text-mono-sm focus:outline-none focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan max-w-[200px]"
+                  className="rounded-full bg-surface-container-lowest border border-outline-pill px-2.5 py-1 font-mono text-mono-sm text-on-surface max-w-[190px]"
                 >
                   {workspaces.map((ws) => (
                     <option key={ws.id} value={ws.id}>
@@ -367,101 +503,52 @@ export const AuthSyncScreen: React.FC<AuthSyncScreenProps> = ({ onBackToRunner }
               </div>
             </div>
 
-            <footer className="flex items-center justify-between gap-sm pt-xs flex-wrap">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 disabled={syncing}
                 onClick={() => void syncAll()}
-                className="inline-flex items-center gap-xs px-md py-xs rounded-sm bg-surface-container-high text-on-surface border border-outline-variant font-label text-label-sm hover:border-accent-cyan transition-colors duration-state-change"
+                className="inline-flex items-center gap-1 rounded-full bg-surface-container-low border border-outline-pill px-3 py-1.5 font-label text-label-sm text-on-surface hover:border-primary"
               >
-                <Icon name="sync" className="w-3.5 h-3.5 text-accent-cyan" />
+                <Icon name="sync" className="w-3.5 h-3.5" />
                 <span>{syncing ? 'Syncing...' : 'Sync Now'}</span>
               </button>
 
-              <div className="flex items-center gap-xs">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => void logoutAll()}
-                  className="inline-flex items-center gap-xs px-sm py-xs rounded-sm bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-error font-label text-label-sm"
+                  className="rounded-full border border-outline-pill px-2.5 py-1.5 font-label text-label-sm text-muted-taupe hover:text-crimson-scarlet"
                 >
-                  <span>Sign Out All</span>
+                  Revoke All
                 </button>
                 <button
                   type="button"
                   onClick={() => void logout()}
-                  className="inline-flex items-center gap-xs px-md py-xs rounded-sm bg-error-container text-on-error-container font-label text-label-sm hover:opacity-90 transition-colors duration-state-change"
+                  className="inline-flex items-center gap-1 rounded-full bg-crimson-scarlet text-on-crimson-scarlet px-3 py-1.5 font-label text-label-sm hover:opacity-90"
                 >
                   <Icon name="logout" className="w-3.5 h-3.5" />
                   <span>Sign Out</span>
                 </button>
               </div>
-            </footer>
-          </article>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleBack}
+              className="w-full rounded-full bg-primary hover:bg-primary-hover text-on-primary py-2 font-label text-label-md transition-colors"
+            >
+              Return to Quick Request Runner →
+            </button>
+          </section>
         )}
       </main>
 
-      {/* Collapsible Server Endpoint Footer */}
-      <footer className="border-t border-outline-variant pt-sm flex flex-col gap-sm">
-        <button
-          type="button"
-          onClick={() => setEndpointOpen((v) => !v)}
-          aria-expanded={endpointOpen}
-          className="w-full flex items-center justify-between text-on-surface-variant hover:text-on-surface transition-colors duration-state-change"
-        >
-          <div className="flex items-center gap-xs min-w-0">
-            <Icon name="dns" className="w-3.5 h-3.5 text-accent-cyan shrink-0" />
-            <span className="font-label text-label-sm">Server Endpoint:</span>
-            <span className="font-mono text-mono-sm text-on-surface truncate">
-              {endpointDraft}
-            </span>
-          </div>
-          <Icon name={endpointOpen ? 'expand_less' : 'expand_more'} className="w-4 h-4 shrink-0" />
-        </button>
-
-        {endpointOpen && (
-          <div className="p-sm rounded bg-surface-container-low border border-outline-variant flex flex-col gap-xs">
-            <label className="flex flex-col gap-xs">
-              <span className="font-label text-label-sm text-on-surface-variant">API Base URL</span>
-              <input
-                type="url"
-                value={endpointDraft}
-                onChange={(e) => setEndpointDraft(e.target.value)}
-                onBlur={() => void setApiBaseUrl(endpointDraft)}
-                placeholder="http://localhost:8080"
-                className="w-full px-sm py-xs rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant font-mono text-mono-sm focus:outline-none focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan"
-              />
-            </label>
-            <div className="flex items-center justify-between gap-xs">
-              <button
-                type="button"
-                onClick={() => void applyEndpoint('https://api.reqnox.io')}
-                className="px-sm py-xs rounded-xs bg-surface-container-high border border-outline-variant text-accent-cyan font-mono text-mono-sm"
-              >
-                https://api.reqnox.io
-              </button>
-              <button
-                type="button"
-                onClick={() => void applyEndpoint('http://localhost:8080')}
-                className="px-sm py-xs rounded-xs bg-surface-container-high border border-outline-variant text-on-surface-variant hover:text-on-surface font-mono text-mono-sm"
-              >
-                http://localhost:8080
-              </button>
-            </div>
-            <label className="flex flex-col gap-xs pt-xs border-t border-outline-variant">
-              <span className="font-label text-label-sm text-on-surface-variant">
-                Web Dashboard URL
-              </span>
-              <input
-                type="url"
-                value={dashboardDraft}
-                onChange={(e) => setDashboardDraft(e.target.value)}
-                onBlur={() => void setDashboardUrl(dashboardDraft)}
-                placeholder="http://localhost:5173"
-                className="w-full px-sm py-xs rounded-sm bg-surface-container-lowest text-on-surface border border-outline-variant font-mono text-mono-sm focus:outline-none focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan"
-              />
-            </label>
-          </div>
-        )}
+      {/* 4. Bottom Footer */}
+      <footer className="pt-2 text-center">
+        <p className="font-mono text-eyebrow-mono uppercase text-muted-taupe tracking-wider">
+          SSRF-HARDENED CLOUD + LOCALHOST BROWSER FETCH
+        </p>
       </footer>
     </div>
   );

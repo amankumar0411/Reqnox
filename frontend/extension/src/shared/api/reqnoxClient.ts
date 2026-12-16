@@ -20,6 +20,7 @@ import type {
   ExecuteRequestDto,
   ExecutionHistoryItem,
   ExecutionResponse,
+  IncidentResponse,
   LoginRequest,
   MonitorResponse,
   NotificationInboxResponse,
@@ -246,6 +247,22 @@ export const reqnoxClient = {
     return apiRequest<UserResponse>('/api/v1/users/me');
   },
 
+  forgotPassword(email: string): Promise<void> {
+    return apiRequest<void>('/api/v1/auth/forgot-password', {
+      method: 'POST',
+      auth: false,
+      body: JSON.stringify({ email }),
+    });
+  },
+
+  resetPassword(token: string, newPassword: string): Promise<void> {
+    return apiRequest<void>('/api/v1/auth/reset-password', {
+      method: 'POST',
+      auth: false,
+      body: JSON.stringify({ token, newPassword }),
+    });
+  },
+
   // Workspaces
   listWorkspaces(): Promise<WorkspaceResponse[]> {
     return apiRequest<WorkspaceResponse[]>('/api/v1/workspaces');
@@ -272,6 +289,37 @@ export const reqnoxClient = {
 
   getCollectionDetail(collectionId: string): Promise<CollectionDetailResponse> {
     return apiRequest<CollectionDetailResponse>(`/api/v1/collections/${collectionId}`);
+  },
+
+  deleteCollection(collectionId: string): Promise<void> {
+    return apiRequest<void>(`/api/v1/collections/${collectionId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  importPostmanCollection(payload: {
+    workspaceId?: string;
+    collectionJson: unknown;
+  }): Promise<CollectionDetailResponse> {
+    return apiRequest<CollectionDetailResponse>('/api/v1/collections/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async exportCollection(collectionId: string): Promise<Record<string, unknown>> {
+    const baseUrl = await getApiBaseUrl();
+    const { accessToken } = await getAuthBundle();
+    const res = await fetch(`${baseUrl}/api/v1/collections/${collectionId}/export`, {
+      headers: {
+        'X-Client-Type': 'EXTENSION',
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+    });
+    if (!res.ok) {
+      throw await parseErrorResponse(res);
+    }
+    return (await res.json()) as Record<string, unknown>;
   },
 
   getRequest(requestId: string): Promise<ApiRequestResponse> {
@@ -430,6 +478,19 @@ export const reqnoxClient = {
 
   markAllNotificationsRead(): Promise<{ updatedCount: number }> {
     return apiRequest<{ updatedCount: number }>('/api/v1/notifications/read-all', {
+      method: 'POST',
+    });
+  },
+
+  // Incidents
+  listOpenIncidents(workspaceId?: string): Promise<PagedResponse<IncidentResponse>> {
+    const params = new URLSearchParams({ status: 'OPEN', size: '20' });
+    if (workspaceId) params.set('workspaceId', workspaceId);
+    return apiRequest<PagedResponse<IncidentResponse>>(`/api/v1/incidents?${params.toString()}`);
+  },
+
+  acknowledgeIncident(incidentId: string): Promise<IncidentResponse> {
+    return apiRequest<IncidentResponse>(`/api/v1/incidents/${incidentId}/acknowledge`, {
       method: 'POST',
     });
   },

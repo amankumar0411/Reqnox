@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Icon } from '../components/Icon';
 import { useExtension } from '../shared/state/ExtensionContext';
 import type { EnvironmentType, EnvironmentVariableResponse } from '../shared/types/api';
-import { formatClockTime, statusBadgeClass } from '../shared/utils/urlRouting';
+import { formatClockTime, methodBadgeClass, statusBadgeClass } from '../shared/utils/urlRouting';
 
 const ENV_TYPES: EnvironmentType[] = ['DEV', 'STAGING', 'PROD', 'CUSTOM'];
 
@@ -14,7 +14,6 @@ export const EnvironmentsHistoryScreen: React.FC<EnvironmentsHistoryScreenProps>
   onOpenRunner,
 }) => {
   const {
-    isAuthenticated,
     environments,
     activeEnvironment,
     setActiveEnvironmentId,
@@ -26,12 +25,10 @@ export const EnvironmentsHistoryScreen: React.FC<EnvironmentsHistoryScreenProps>
     deleteEnvVariable,
     combinedHistory,
     replayHistoryItem,
-    setActiveTab,
   } = useExtension();
 
   const [segTab, setSegTab] = useState<'env' | 'hist'>('env');
 
-  const [showAddVar, setShowAddVar] = useState(false);
   const [newKey, setNewKey] = useState('');
   const [newValue, setNewValue] = useState('');
   const [newSecret, setNewSecret] = useState(false);
@@ -45,6 +42,8 @@ export const EnvironmentsHistoryScreen: React.FC<EnvironmentsHistoryScreenProps>
   const [editValue, setEditValue] = useState('');
   const [localOverrideMode, setLocalOverrideMode] = useState(false);
 
+  const [histFilter, setHistFilter] = useState<'ALL' | 'MANUAL' | 'LOCAL' | 'SCHEDULED'>('ALL');
+  const [histSearch, setHistSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const handleAddVar = async (e: React.FormEvent) => {
@@ -61,7 +60,6 @@ export const EnvironmentsHistoryScreen: React.FC<EnvironmentsHistoryScreenProps>
       setNewKey('');
       setNewValue('');
       setNewSecret(false);
-      setShowAddVar(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add variable');
     } finally {
@@ -110,371 +108,437 @@ export const EnvironmentsHistoryScreen: React.FC<EnvironmentsHistoryScreenProps>
     }
   };
 
-  const handleDeleteVar = async (variableId: string) => {
-    if (!activeEnvironment) return;
-    setError(null);
-    try {
-      await deleteEnvVariable(activeEnvironment.id, variableId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete variable');
-    }
-  };
+  const previewResolvedBase = useMemo(() => {
+    const baseVar = activeEnvironment?.variables.find(
+      (v) => v.enabled && v.key.toLowerCase().includes('url') && !v.secret
+    );
+    return baseVar?.value || 'https://api.staging.reqnox.io';
+  }, [activeEnvironment]);
+
+  const filteredHistory = useMemo(() => {
+    const q = histSearch.trim().toLowerCase();
+    return combinedHistory.filter((item) => {
+      if (histFilter !== 'ALL' && item.executionType !== histFilter) return false;
+      if (!q) return true;
+      return (
+        item.targetUrl.toLowerCase().includes(q) ||
+        item.method.toLowerCase().includes(q) ||
+        String(item.statusCode ?? '').includes(q)
+      );
+    });
+  }, [combinedHistory, histFilter, histSearch]);
 
   return (
-    <main className="flex-1 flex flex-col gap-md p-md min-w-0">
-      {/* Segmented Switcher */}
-      <div>
-        <div
-          role="tablist"
-          aria-label="Environments or History"
-          className="grid grid-cols-2 p-xs rounded bg-surface-container-lowest border border-outline-variant gap-xs"
+    <main className="flex-1 p-3 flex flex-col gap-3 min-w-0">
+      {/* 1. Top Segmented Mode Switcher Pill */}
+      <div
+        role="tablist"
+        aria-label="Environment and History mode"
+        className="bg-surface-container-lowest border border-outline rounded-full p-1 grid grid-cols-2 gap-1"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={segTab === 'env'}
+          onClick={() => setSegTab('env')}
+          className={`rounded-full py-1.5 font-label text-label-sm transition-colors duration-state-change ${
+            segTab === 'env'
+              ? 'bg-primary text-on-primary'
+              : 'text-muted-taupe hover:text-on-surface'
+          }`}
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={segTab === 'env'}
-            onClick={() => setSegTab('env')}
-            className={`flex items-center justify-center gap-xs py-xs px-sm rounded-sm font-label text-label-sm transition-colors duration-state-change ${
-              segTab === 'env'
-                ? 'bg-surface-container-high text-accent-cyan'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            <Icon name="tune" className="w-3.5 h-3.5" />
-            <span>Environments</span>
-          </button>
+          Environments Vault
+        </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={segTab === 'hist'}
-            onClick={() => setSegTab('hist')}
-            className={`flex items-center justify-center gap-xs py-xs px-sm rounded-sm font-label text-label-sm transition-colors duration-state-change ${
-              segTab === 'hist'
-                ? 'bg-surface-container-high text-accent-cyan'
-                : 'text-on-surface-variant hover:text-on-surface'
-            }`}
-          >
-            <Icon name="history" className="w-3.5 h-3.5" />
-            <span>History</span>
-          </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={segTab === 'hist'}
+          onClick={() => setSegTab('hist')}
+          className={`rounded-full py-1.5 font-label text-label-sm transition-colors duration-state-change ${
+            segTab === 'hist'
+              ? 'bg-primary text-on-primary'
+              : 'text-muted-taupe hover:text-on-surface'
+          }`}
+        >
+          Execution History
+        </button>
+      </div>
+
+      {error && (
+        <div className="px-3 py-2 rounded-sm bg-crimson-tint border border-crimson-scarlet/35 text-on-crimson-tint font-body text-body-sm">
+          {error}
         </div>
+      )}
 
-        {error && (
-          <div className="mt-sm px-sm py-xs rounded-xs bg-error-container/50 border border-error text-on-error-container font-body text-body-sm">
-            {error}
-          </div>
-        )}
-
-        {/* Environments Panel */}
-        {segTab === 'env' && (
-          <div className="pt-md flex flex-col gap-md">
-            {!isAuthenticated ? (
-              <div className="p-md rounded bg-surface-container-low border border-outline-variant flex flex-col items-center gap-sm text-center">
-                <p className="font-body text-body-sm text-on-surface-variant">
-                  Sign in to manage cloud-synced environments and AES-GCM encrypted variables.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void setActiveTab('auth')}
-                  className="px-md py-xs rounded-sm bg-primary-container text-on-primary-container font-label text-label-sm"
-                >
-                  Sign In
-                </button>
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center justify-between gap-xs">
-                  <select
-                    aria-label="Active Environment"
-                    value={activeEnvironment?.id ?? ''}
-                    onChange={(e) =>
-                      void setActiveEnvironmentId(e.target.value ? e.target.value : undefined)
-                    }
-                    className="flex-1 min-w-0 px-sm py-sm rounded-sm bg-surface-container-lowest border border-outline-variant text-on-surface font-label text-label-lg focus:outline-none focus:border-accent-cyan focus:ring-1 focus:ring-accent-cyan"
-                  >
-                    <option value="">No Environment</option>
-                    {environments.map((env) => (
-                      <option key={env.id} value={env.id}>
-                        {env.name} ({env.envType})
-                      </option>
-                    ))}
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowNewEnv((v) => !v)}
-                    title="Create environment"
-                    className="shrink-0 inline-flex items-center justify-center px-sm py-sm rounded-sm bg-surface-container-high border border-outline-variant text-on-surface hover:border-accent-cyan font-label text-label-sm"
-                  >
-                    + Env
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={!activeEnvironment}
-                    onClick={() => setShowAddVar((v) => !v)}
-                    className="shrink-0 inline-flex items-center gap-xs px-sm py-sm rounded-sm bg-primary-container text-on-primary-container font-label text-label-sm disabled:opacity-50"
-                  >
-                    <Icon name="add" className="w-3.5 h-3.5" />
-                    <span>Add Var</span>
-                  </button>
-                </div>
-
-                {showNewEnv && (
-                  <form
-                    onSubmit={(e) => void handleCreateEnv(e)}
-                    className="p-sm rounded bg-surface-container-high border border-accent-cyan flex flex-col gap-xs"
-                  >
-                    <span className="font-title text-title-sm text-on-surface">New Environment</span>
-                    <div className="flex gap-xs">
-                      <input
-                        type="text"
-                        value={newEnvName}
-                        onChange={(e) => setNewEnvName(e.target.value)}
-                        placeholder="Local Dev"
-                        className="flex-1 min-w-0 px-sm py-xs rounded-xs bg-surface-container-lowest border border-outline-variant font-body text-body-sm text-on-surface"
-                      />
-                      <select
-                        value={newEnvType}
-                        onChange={(e) => setNewEnvType(e.target.value as EnvironmentType)}
-                        className="px-xs py-xs rounded-xs bg-surface-container-lowest border border-outline-variant font-mono text-mono-sm text-on-surface"
-                      >
-                        {ENV_TYPES.map((t) => (
-                          <option key={t} value={t}>
-                            {t}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="submit"
-                        className="px-sm py-xs rounded-xs bg-primary-container text-on-primary-container font-label text-label-sm"
-                      >
-                        Save
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {showAddVar && activeEnvironment && (
-                  <form
-                    onSubmit={(e) => void handleAddVar(e)}
-                    className="p-sm rounded bg-surface-container-high border border-accent-cyan flex flex-col gap-xs"
-                  >
-                    <div className="grid grid-cols-2 gap-xs">
-                      <input
-                        type="text"
-                        value={newKey}
-                        onChange={(e) => setNewKey(e.target.value)}
-                        placeholder="Variable key (e.g. base_url)"
-                        className="px-sm py-xs rounded-xs bg-surface-container-lowest border border-outline-variant font-mono text-mono-sm text-accent-cyan"
-                      />
-                      <input
-                        type={newSecret ? 'password' : 'text'}
-                        value={newValue}
-                        onChange={(e) => setNewValue(e.target.value)}
-                        placeholder="Value"
-                        className="px-sm py-xs rounded-xs bg-surface-container-lowest border border-outline-variant font-mono text-mono-sm text-on-surface"
-                      />
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <label className="inline-flex items-center gap-xs font-label text-label-sm text-on-surface-variant">
-                        <input
-                          type="checkbox"
-                          checked={newSecret}
-                          onChange={(e) => setNewSecret(e.target.checked)}
-                          className="rounded-xs bg-surface-container-lowest border-outline-variant text-accent-cyan"
-                        />
-                        <span>Encrypt as AES-GCM secret</span>
-                      </label>
-                      <button
-                        type="submit"
-                        disabled={savingVar || !newKey.trim()}
-                        className="px-md py-xs rounded-xs bg-primary-container text-on-primary-container font-label text-label-sm"
-                      >
-                        {savingVar ? 'Adding...' : 'Save Variable'}
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                {editingVar && activeEnvironment && (
-                  <form
-                    onSubmit={(e) => void handleSaveEditVar(e)}
-                    className="p-sm rounded bg-surface-container-high border border-accent-cyan flex flex-col gap-xs"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-mono-sm text-accent-cyan">
-                        {localOverrideMode
-                          ? `Local Browser Override: ${editingVar.key}`
-                          : `Edit Variable: ${editingVar.key}`}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setEditingVar(null)}
-                        className="text-on-surface-variant hover:text-on-surface"
-                      >
-                        <Icon name="close" className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    {localOverrideMode && (
-                      <p className="font-body text-body-sm text-on-surface-variant">
-                        Backend masks secret values. Set an optional local-only browser override for Localhost Fetch tests.
-                      </p>
-                    )}
-                    <div className="flex gap-xs">
-                      <input
-                        type="text"
-                        value={editValue}
-                        onChange={(e) => setEditValue(e.target.value)}
-                        placeholder={localOverrideMode ? 'Localhost override token' : 'New value'}
-                        className="flex-1 px-sm py-xs rounded-xs bg-surface-container-lowest border border-outline-variant font-mono text-mono-sm text-on-surface"
-                      />
-                      <button
-                        type="submit"
-                        className="px-md py-xs rounded-xs bg-primary-container text-on-primary-container font-label text-label-sm"
-                      >
-                        Save
-                      </button>
-                    </div>
-                  </form>
-                )}
-
-                <div className="rounded bg-surface-container-low border border-outline-variant p-sm flex flex-col gap-xs">
-                  <div className="grid grid-cols-12 gap-xs px-xs pb-xs border-b border-outline-variant text-outline font-label text-label-sm">
-                    <span className="col-span-5">Variable</span>
-                    <span className="col-span-5">Value</span>
-                    <span className="col-span-2 text-right">Actions</span>
-                  </div>
-
-                  {!activeEnvironment || activeEnvironment.variables.length === 0 ? (
-                    <p className="px-xs py-sm font-body text-body-sm text-outline">
-                      No variables defined for this environment.
-                    </p>
-                  ) : (
-                    activeEnvironment.variables.map((v) => {
-                      const hasLocalOverride = Boolean(localSecretOverrides[v.key]);
-                      return (
-                        <div
-                          key={v.id}
-                          className="grid grid-cols-12 gap-xs items-center px-xs py-xs rounded-xs bg-surface-container-lowest border border-outline-variant"
-                        >
-                          <span className="col-span-5 font-mono text-mono-sm text-accent-cyan truncate">
-                            {v.key}
-                          </span>
-                          <span
-                            className={`col-span-5 font-mono text-mono-sm truncate ${
-                              v.secret ? 'text-on-surface-variant' : 'text-on-surface'
-                            }`}
-                          >
-                            {v.secret
-                              ? hasLocalOverride
-                                ? 'local override set'
-                                : '••••••••••••'
-                              : v.value}
-                          </span>
-                          <div className="col-span-2 flex items-center justify-end gap-xs">
-                            <button
-                              type="button"
-                              title={v.secret ? 'Set localhost override' : 'Edit value'}
-                              onClick={() => startEditVar(v, v.secret)}
-                              className="text-outline hover:text-accent-cyan"
-                            >
-                              <Icon
-                                name={v.secret ? 'visibility_off' : 'edit'}
-                                className="w-3.5 h-3.5"
-                              />
-                            </button>
-                            <button
-                              type="button"
-                              title="Delete variable"
-                              onClick={() => void handleDeleteVar(v.id)}
-                              className="text-outline hover:text-error"
-                            >
-                              <Icon name="delete" className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        )}
-
-        {/* History Panel */}
-        {segTab === 'hist' && (
-          <div className="pt-md flex flex-col gap-sm">
-            <div className="flex items-center justify-between">
-              <span className="font-label text-label-sm text-on-surface-variant">
-                Synced Execution Log
+      {/* 2. Environments Vault Section */}
+      {segTab === 'env' && (
+        <section aria-label="Environments Vault" className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between px-0.5">
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono text-eyebrow-mono uppercase text-crimson-scarlet tabular-nums">
+                03
               </span>
-              <span className="font-mono text-mono-sm text-outline tabular-nums">
-                {combinedHistory.length} runs
+              <span className="font-mono text-eyebrow-mono uppercase text-muted-taupe">
+                · ENVIRONMENTS VAULT
               </span>
             </div>
+            <span className="font-mono text-eyebrow-mono text-muted-taupe tabular-nums">
+              {activeEnvironment?.variables.length ?? 0} VARS
+            </span>
+          </div>
 
-            {combinedHistory.length === 0 ? (
-              <div className="p-md rounded bg-surface-container-low border border-outline-variant text-center font-body text-body-sm text-outline">
-                No execution history yet. Send a request in Runner to record it here.
+          {/* Environment Selector Strip */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            {environments.map((env) => {
+              const active = env.id === activeEnvironment?.id;
+              return (
+                <button
+                  key={env.id}
+                  type="button"
+                  onClick={() => void setActiveEnvironmentId(env.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-full bg-surface-container-lowest px-2.5 py-1 font-label text-label-sm text-on-surface shrink-0 transition-colors ${
+                    active
+                      ? 'border-2 border-apricot-conduit'
+                      : 'border border-outline-pill hover:bg-surface-container-low'
+                  }`}
+                >
+                  {active && <span className="w-1.5 h-1.5 rounded-full bg-status-up" />}
+                  <span>
+                    {env.name} ({env.envType})
+                  </span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setShowNewEnv((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-full bg-surface-container-low hover:bg-surface border border-outline-pill px-2.5 py-1 font-label text-label-sm text-on-surface shrink-0"
+            >
+              + New Env
+            </button>
+          </div>
+
+          {showNewEnv && (
+            <form
+              onSubmit={(e) => void handleCreateEnv(e)}
+              className="bg-surface-container-lowest border border-apricot-conduit rounded-md p-2.5 flex flex-col gap-2"
+            >
+              <span className="font-mono text-eyebrow-mono uppercase text-crimson-scarlet">
+                CREATE ENVIRONMENT
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  required
+                  value={newEnvName}
+                  onChange={(e) => setNewEnvName(e.target.value)}
+                  placeholder="Staging EU"
+                  className="flex-1 min-w-0 rounded-full bg-surface-container-low border border-outline px-2.5 py-1 text-body-sm"
+                />
+                <select
+                  value={newEnvType}
+                  onChange={(e) => setNewEnvType(e.target.value as EnvironmentType)}
+                  className="rounded-full bg-surface-container-low border border-outline px-2 py-1 font-mono text-mono-sm"
+                >
+                  {ENV_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="rounded-full bg-primary text-on-primary px-3 py-1 font-label text-label-sm"
+                >
+                  Save
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Quick Add Variable Card */}
+          {activeEnvironment && (
+            <form
+              onSubmit={(e) => void handleAddVar(e)}
+              className="bg-surface-container-low border border-outline rounded-md p-2.5 flex flex-col gap-2"
+            >
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  required
+                  value={newKey}
+                  onChange={(e) => setNewKey(e.target.value)}
+                  placeholder="KEY (e.g. base_url)"
+                  className="w-32 rounded-full bg-surface-container-lowest border border-outline px-2.5 py-1 font-mono text-mono-sm text-on-surface placeholder:text-muted-taupe focus:outline-none focus:border-apricot-conduit"
+                />
+                <input
+                  type={newSecret ? 'password' : 'text'}
+                  value={newValue}
+                  onChange={(e) => setNewValue(e.target.value)}
+                  placeholder={newSecret ? 'Secret value...' : 'Value...'}
+                  className="flex-1 min-w-0 rounded-full bg-surface-container-lowest border border-outline px-2.5 py-1 font-mono text-mono-sm text-on-surface placeholder:text-muted-taupe focus:outline-none focus:border-apricot-conduit"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-1.5 text-body-sm text-muted-taupe cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newSecret}
+                    onChange={(e) => setNewSecret(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded-xs border-outline-pill text-primary focus:ring-0"
+                  />
+                  <Icon name="lock" className="w-3.5 h-3.5 text-crimson-scarlet" />
+                  <span className="font-label text-label-sm text-on-surface">
+                    Secret (AES-256-GCM)
+                  </span>
+                </label>
+                <button
+                  type="submit"
+                  disabled={savingVar || !newKey.trim()}
+                  className="rounded-full bg-primary hover:bg-primary-hover text-on-primary px-3 py-1 font-label text-label-sm disabled:opacity-50"
+                >
+                  {savingVar ? '...' : '+ Add'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {editingVar && activeEnvironment && (
+            <form
+              onSubmit={(e) => void handleSaveEditVar(e)}
+              className="bg-surface-container-lowest border border-apricot-conduit rounded-md p-2.5 flex flex-col gap-2"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-mono-sm text-on-surface font-semibold">
+                  {localOverrideMode
+                    ? `Local Override: {{${editingVar.key}}}`
+                    : `Edit Variable: {{${editingVar.key}}}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEditingVar(null)}
+                  className="text-muted-taupe hover:text-on-surface"
+                >
+                  <Icon name="close" className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={editValue}
+                  onChange={(e) => setEditValue(e.target.value)}
+                  placeholder={localOverrideMode ? 'Local browser fetch value' : 'New value'}
+                  className="flex-1 rounded-full bg-surface-container-low border border-outline px-2.5 py-1 font-mono text-mono-sm"
+                />
+                <button
+                  type="submit"
+                  className="rounded-full bg-primary text-on-primary px-3 py-1 font-label text-label-sm"
+                >
+                  Save
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Variable Matrix Card */}
+          <div className="bg-surface-container-lowest border border-outline rounded-md divide-y divide-outline overflow-hidden">
+            {!activeEnvironment || activeEnvironment.variables.length === 0 ? (
+              <p className="p-3 font-body text-body-sm text-muted-taupe text-center">
+                {environments.length === 0
+                  ? 'Create your first environment above.'
+                  : 'No variables in this environment yet.'}
+              </p>
+            ) : (
+              activeEnvironment.variables.map((v) => {
+                const hasLocalOverride = Boolean(localSecretOverrides[v.key]);
+                return (
+                  <div
+                    key={v.id}
+                    className={`p-2.5 flex items-center justify-between gap-2 ${
+                      !v.enabled ? 'opacity-50' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={v.enabled}
+                        onChange={() =>
+                          void updateEnvVariable(activeEnvironment.id, v.id, {
+                            enabled: !v.enabled,
+                          })
+                        }
+                        aria-label={`Enable ${v.key}`}
+                        className="w-3.5 h-3.5 rounded-xs border-outline-pill text-primary focus:ring-0 shrink-0"
+                      />
+                      <div className="min-w-0 flex flex-col gap-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-apricot-tint text-on-apricot-tint border border-apricot-conduit font-mono text-mono-sm">
+                            {`{{${v.key}}}`}
+                          </span>
+                          {v.secret && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-crimson-tint text-on-crimson-tint font-mono text-eyebrow-mono">
+                              <Icon name="lock" className="w-2.5 h-2.5" />
+                              <span>AES-256-GCM</span>
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono text-mono-sm text-muted-taupe truncate">
+                          {v.secret
+                            ? hasLocalOverride
+                              ? 'local override set'
+                              : '••••••••••••'
+                            : v.value || '—'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditVar(v, v.secret)}
+                        title={v.secret ? 'Set localhost override' : 'Edit value'}
+                        className="w-7 h-7 rounded-full hover:bg-surface-container-low inline-flex items-center justify-center text-muted-taupe hover:text-on-surface"
+                      >
+                        <Icon name={v.secret ? 'visibility_off' : 'edit'} className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void deleteEnvVariable(activeEnvironment.id, v.id)}
+                        aria-label={`Delete ${v.key}`}
+                        className="w-7 h-7 rounded-full hover:bg-crimson-tint inline-flex items-center justify-center text-muted-taupe hover:text-crimson-scarlet"
+                      >
+                        <Icon name="delete" className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Dark Terminal Live Interpolation Preview Strip */}
+          {activeEnvironment && (
+            <div className="bg-surface-terminal text-on-surface-terminal rounded-md p-2.5 font-mono text-mono-sm flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-eyebrow-mono uppercase text-on-surface-terminal/60">
+                  LIVE INTERPOLATION
+                </span>
+                <span className="font-mono text-eyebrow-mono text-apricot-conduit uppercase">
+                  {activeEnvironment.envType}
+                </span>
+              </div>
+              <div className="text-on-surface-terminal/70 truncate">{'{{base_url}}/v2/orders'}</div>
+              <div className="text-status-up truncate">{previewResolvedBase}/v2/orders</div>
+              <div className="text-on-surface-terminal/70 truncate">
+                Authorization: Bearer <span className="text-apricot-conduit">[REDACTED]</span>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 3. Execution History Section */}
+      {segTab === 'hist' && (
+        <section aria-label="Execution History" className="flex flex-col gap-2">
+          <div className="flex items-center justify-between px-0.5">
+            <div className="flex items-center gap-1.5">
+              <span className="font-mono text-eyebrow-mono uppercase text-crimson-scarlet tabular-nums">
+                03
+              </span>
+              <span className="font-mono text-eyebrow-mono uppercase text-muted-taupe">
+                · EXECUTION HISTORY
+              </span>
+            </div>
+            <span className="font-mono text-eyebrow-mono text-muted-taupe tabular-nums">
+              {filteredHistory.length} RUNS
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+            {(['ALL', 'MANUAL', 'LOCAL', 'SCHEDULED'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setHistFilter(f)}
+                className={`rounded-full px-2.5 py-1 font-mono text-eyebrow-mono shrink-0 border ${
+                  histFilter === f
+                    ? 'bg-primary text-on-primary border-primary'
+                    : 'bg-surface-container-lowest border-outline-pill text-muted-taupe hover:text-on-surface'
+                }`}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+
+          <label className="relative flex items-center">
+            <Icon name="search" className="w-3.5 h-3.5 text-muted-taupe absolute left-3 pointer-events-none" />
+            <input
+              type="search"
+              value={histSearch}
+              onChange={(e) => setHistSearch(e.target.value)}
+              placeholder="Filter execution logs by URL or status..."
+              className="w-full rounded-full bg-surface-container-lowest border border-outline pl-8 pr-3 py-1.5 text-body-sm text-on-surface placeholder:text-muted-taupe focus:outline-none focus:border-apricot-conduit"
+            />
+          </label>
+
+          <div className="flex flex-col gap-2">
+            {filteredHistory.length === 0 ? (
+              <div className="p-4 rounded-md bg-surface-container-lowest border border-outline text-center font-body text-body-sm text-muted-taupe">
+                No execution records match your filter.
               </div>
             ) : (
-              combinedHistory.slice(0, 30).map((item) => (
+              filteredHistory.slice(0, 30).map((item) => (
                 <article
                   key={item.id}
-                  className="p-sm rounded bg-surface-container-low border border-outline-variant flex flex-col gap-xs"
+                  className="bg-surface-container-lowest border border-outline rounded-md p-2.5 flex flex-col gap-1.5"
                 >
-                  <div className="flex items-center justify-between gap-xs">
-                    <div className="flex items-center gap-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
                       <span
-                        className={`px-xs py-xs rounded-xs font-mono text-mono-sm tabular-nums ${statusBadgeClass(
+                        className={`font-mono text-eyebrow-mono px-1.5 py-0.5 rounded-sm ${methodBadgeClass(
+                          item.method
+                        )}`}
+                      >
+                        {item.method}
+                      </span>
+                      <span
+                        className={`font-mono text-eyebrow-mono px-1.5 py-0.5 rounded-full tabular-nums ${statusBadgeClass(
                           item.statusCode
                         )}`}
                       >
                         {item.statusCode ?? item.errorCategory ?? 'ERR'}
                       </span>
-                      <span
-                        className={`px-xs py-xs rounded-xs bg-surface-container-high font-label text-label-sm ${
-                          item.executionType === 'RETRY'
-                            ? 'text-warning'
-                            : item.executionType === 'SCHEDULED'
-                              ? 'text-info'
-                              : item.executionType === 'LOCAL'
-                                ? 'text-accent-cyan'
-                                : 'text-on-surface-variant'
-                        }`}
-                      >
-                        {item.executionType}
+                      <span className="font-mono text-mono-sm text-on-surface tabular-nums">
+                        {item.responseTimeMs} ms
                       </span>
                     </div>
-                    <span className="font-mono text-mono-sm text-outline tabular-nums">
+                    <span className="font-mono text-eyebrow-mono text-muted-taupe tabular-nums">
                       {formatClockTime(item.executedAt)}
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between gap-sm">
-                    <span className="font-mono text-mono-sm text-on-surface truncate">
-                      {item.method} {item.targetUrl}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-mono-sm text-muted-taupe truncate">
+                      {item.targetUrl}
                     </span>
                     <button
                       type="button"
                       onClick={() => {
                         void replayHistoryItem(item).then(() => onOpenRunner?.());
                       }}
-                      className="shrink-0 inline-flex items-center gap-xs px-sm py-xs rounded-xs bg-surface-container-high border border-outline-variant text-accent-cyan hover:border-accent-cyan font-label text-label-sm"
+                      className="rounded-full bg-surface-container-low hover:bg-primary hover:text-on-primary border border-outline-pill px-2.5 py-0.5 font-label text-label-sm text-on-surface shrink-0 transition-colors"
                     >
-                      <Icon name="replay" className="w-3.5 h-3.5" />
-                      <span>Replay</span>
+                      Replay in Runner
                     </button>
                   </div>
                 </article>
               ))
             )}
           </div>
-        )}
-      </div>
+        </section>
+      )}
     </main>
   );
 };

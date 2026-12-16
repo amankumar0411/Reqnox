@@ -389,6 +389,24 @@ export interface NotificationInboxResponse {
   notifications: PagedResponse<NotificationResponse>;
 }
 
+export interface IncidentResponse {
+  id: string;
+  monitorId: string;
+  monitorName: string;
+  workspaceId: string;
+  title: string;
+  errorDescription: string | null;
+  severity: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED';
+  failureCount: number;
+  startedAt: string;
+  acknowledgedAt: string | null;
+  resolvedAt: string | null;
+  downtimeSeconds: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface RequestDraft {
   savedRequestId?: string | null;
   collectionId?: string | null;

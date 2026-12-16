@@ -2,21 +2,46 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Custom sleek dark scrollbar for compact extension surfaces */
+@layer base {
+  html,
+  body {
+    background-color: #f7f3ec;
+    color: #1e242b;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.conduit-glow {
+  filter: drop-shadow(0 0 6px rgba(244, 169, 108, 0.45));
+}
+
+/* Warm editorial scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0d0e14;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #292931;
+  background: #d5cec2;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3b4a44;
+  background: #6b6760;
+}
+
+.terminal-scrollbar::-webkit-scrollbar-track {
+  background: #181c22;
+}
+
+.terminal-scrollbar::-webkit-scrollbar-thumb {
+  background: #333b45;
+  border-radius: 9999px;
 }

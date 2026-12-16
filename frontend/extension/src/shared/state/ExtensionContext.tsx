@@ -34,6 +34,7 @@ import type {
   EnvironmentType,
   ExecutionHistoryItem,
   ExecutionResponse,
+  IncidentResponse,
   MonitorResponse,
   NotificationResponse,
   RequestDraft,
@@ -64,6 +65,7 @@ interface ExtensionContextValue {
   collectionDetails: Record<string, CollectionDetailResponse>;
   rootRequests: ApiRequestResponse[];
   monitors: MonitorResponse[];
+  openIncidents: IncidentResponse[];
   notifications: NotificationResponse[];
   unreadCount: number;
   serverHistory: ExecutionHistoryItem[];
@@ -94,8 +96,12 @@ interface ExtensionContextValue {
   syncAll: (overrideWorkspaceId?: string) => Promise<void>;
   loadCollectionDetail: (collectionId: string, force?: boolean) => Promise<CollectionDetailResponse>;
   createCollection: (name: string, description?: string) => Promise<CollectionSummaryResponse>;
+  deleteCollection: (collectionId: string) => Promise<void>;
+  importPostmanCollection: (collectionJson: unknown) => Promise<CollectionDetailResponse>;
+  exportCollection: (collectionId: string) => Promise<Record<string, unknown>>;
   searchWorkspaceRequests: (query: string) => Promise<ApiRequestResponse[]>;
   openSavedRequestInRunner: (req: ApiRequestResponse, targetTab?: SidePanelTab) => Promise<void>;
+  acknowledgeIncident: (incidentId: string) => Promise<void>;
   replayHistoryItem: (item: ExecutionHistoryItem) => Promise<void>;
   executeCurrentDraft: () => Promise<ExecutionResponse | null>;
   saveDraftToCollection: (params: {
@@ -148,6 +154,7 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   >({});
   const [rootRequests, setRootRequests] = useState<ApiRequestResponse[]>([]);
   const [monitors, setMonitors] = useState<MonitorResponse[]>([]);
+  const [openIncidents, setOpenIncidents] = useState<IncidentResponse[]>([]);
   const [notifications, setNotifications] = useState<NotificationResponse[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [serverHistory, setServerHistory] = useState<ExecutionHistoryItem[]>([]);
@@ -203,6 +210,7 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setRootRequests([]);
     setEnvironments([]);
     setMonitors([]);
+    setOpenIncidents([]);
     setNotifications([]);
     setUnreadCount(0);
     setServerHistory([]);
@@ -212,19 +220,21 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const loadWorkspaceData = useCallback(async (wsId?: string) => {
-    const [colPage, reqPage, envList, monitorPage, execPage, notifInbox] = await Promise.all([
+    const [colPage, reqPage, envList, monitorPage, execPage, notifInbox, incPage] = await Promise.all([
       reqnoxClient.listCollections(wsId),
       reqnoxClient.listRequests(wsId),
       reqnoxClient.listEnvironments(wsId),
       reqnoxClient.listMonitors(wsId),
       reqnoxClient.listExecutions(wsId, 25),
       reqnoxClient.listNotifications(false),
+      reqnoxClient.listOpenIncidents(wsId).catch(() => ({ items: [] as IncidentResponse[] })),
     ]);
 
     setCollections(colPage.items);
     setRootRequests(reqPage.items.filter((r) => !r.collectionId));
     setEnvironments(envList);
     setMonitors(monitorPage.items);
+    setOpenIncidents(incPage.items);
     setServerHistory(execPage.items);
     setNotifications(notifInbox.notifications.items);
     setUnreadCount(notifInbox.unreadCount);
@@ -599,6 +609,48 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [activeWorkspaceId]
   );
 
+  const deleteCollection = useCallback(async (collectionId: string) => {
+    await reqnoxClient.deleteCollection(collectionId);
+    setCollections((prev) => prev.filter((c) => c.id !== collectionId));
+    setCollectionDetails((prev) => {
+      const next = { ...prev };
+      delete next[collectionId];
+      return next;
+    });
+  }, []);
+
+  const importPostmanCollection = useCallback(
+    async (collectionJson: unknown) => {
+      const imported = await reqnoxClient.importPostmanCollection({
+        workspaceId: activeWorkspaceId,
+        collectionJson,
+      });
+      setCollections((prev) => [
+        {
+          id: imported.id,
+          workspaceId: imported.workspaceId,
+          name: imported.name,
+          description: imported.description,
+          createdAt: imported.createdAt,
+          updatedAt: imported.updatedAt,
+        },
+        ...prev,
+      ]);
+      setCollectionDetails((prev) => ({ ...prev, [imported.id]: imported }));
+      return imported;
+    },
+    [activeWorkspaceId]
+  );
+
+  const exportCollection = useCallback((collectionId: string) => {
+    return reqnoxClient.exportCollection(collectionId);
+  }, []);
+
+  const acknowledgeIncident = useCallback(async (incidentId: string) => {
+    await reqnoxClient.acknowledgeIncident(incidentId);
+    setOpenIncidents((prev) => prev.filter((inc) => inc.id !== incidentId));
+  }, []);
+
   const searchWorkspaceRequests = useCallback(
     async (query: string) => {
       const page = await reqnoxClient.listRequests(activeWorkspaceId, query);
@@ -912,6 +964,7 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     collectionDetails,
     rootRequests,
     monitors,
+    openIncidents,
     notifications,
     unreadCount,
     serverHistory,
@@ -940,8 +993,12 @@ export const ExtensionProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     syncAll,
     loadCollectionDetail,
     createCollection,
+    deleteCollection,
+    importPostmanCollection,
+    exportCollection,
     searchWorkspaceRequests,
     openSavedRequestInRunner,
+    acknowledgeIncident,
     replayHistoryItem,
     executeCurrentDraft,
     saveDraftToCollection,
