@@ -1,9 +1,12 @@
 import type { ApiEnvelope, ApiErrorEnvelope, AuthResponse } from '../types/api';
 
-const DEFAULT_BASE_URL = 'http://localhost:8080';
+const DEFAULT_BASE_URL =
+  typeof import.meta !== 'undefined' && import.meta.env?.PROD ? '' : 'http://localhost:8080';
 
-export const API_BASE_URL: string =
-  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || DEFAULT_BASE_URL;
+const rawBaseUrl =
+  typeof import.meta !== 'undefined' ? import.meta.env?.VITE_API_BASE_URL : undefined;
+
+export const API_BASE_URL: string = (rawBaseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, '');
 
 export class ApiClientError extends Error {
   readonly status: number;
