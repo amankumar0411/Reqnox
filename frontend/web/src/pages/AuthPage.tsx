@@ -376,7 +376,7 @@ export function AuthPage() {
       </main>
 
       <footer className="max-w-7xl w-full mx-auto border-t border-outline pt-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
-        <span className="font-mono text-mono-sm text-muted-taupe">REQNOX TELEMETRY · PORT 8080 BACKEND LINK</span>
+        <span className="font-mono text-mono-sm text-muted-taupe">REQNOX TELEMETRY · CLOUD BACKEND LINK</span>
         <span className="font-mono text-mono-sm text-muted-taupe">CLIENT_TYPE = WEB</span>
       </footer>
     </div>

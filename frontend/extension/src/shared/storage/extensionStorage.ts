@@ -21,8 +21,8 @@ export const STORAGE_KEYS = {
   UNREAD_NOTIFICATIONS: 'reqnox.unreadNotifications',
 } as const;
 
-export const DEFAULT_API_BASE_URL = 'http://localhost:8080';
-export const DEFAULT_DASHBOARD_URL = 'http://localhost:5173';
+export const DEFAULT_API_BASE_URL = 'https://reqnox-api.duckdns.org:25409';
+export const DEFAULT_DASHBOARD_URL = 'https://reqnox.vercel.app';
 
 export const DEFAULT_REQUEST_DRAFT: RequestDraft = {
   savedRequestId: null,

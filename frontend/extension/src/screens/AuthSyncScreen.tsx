@@ -397,10 +397,10 @@ export const AuthSyncScreen: React.FC<AuthSyncScreenProps> = ({ onBackToRunner }
                     </button>
                     <button
                       type="button"
-                      onClick={() => void applyEndpoint('https://api.reqnox.io')}
+                      onClick={() => void applyEndpoint('https://reqnox-api.duckdns.org:25409')}
                       className="px-2 py-1 rounded-full bg-surface-container-lowest border border-outline-pill font-mono text-eyebrow-mono text-muted-taupe hover:text-on-surface"
                     >
-                      api.reqnox.io
+                      Production
                     </button>
                   </div>
                   <label className="flex flex-col gap-1 pt-1 border-t border-outline">
